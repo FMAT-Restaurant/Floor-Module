@@ -103,9 +103,9 @@ export function OcuparMesaModal({
       return ocuparMesa(mesa.mesaId, dto);
     },
     onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.mesas.all });
-      queryClient.invalidateQueries({ queryKey: queryKeys.reservas.all });
-      queryClient.invalidateQueries({ queryKey: queryKeys.espera.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.mesas.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.reservas.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.espera.all });
       onClose();
       onSuccess?.(data);
     },
@@ -145,7 +145,8 @@ export function OcuparMesaModal({
     return null;
   }
 
-  const comensalesNum = typeof comensales === 'number' ? comensales : parseInt(comensales, 10);
+  const comensalesNum =
+    typeof comensales === 'number' ? comensales : Number.parseInt(comensales, 10);
   const comensalesValido = Number.isInteger(comensalesNum) && comensalesNum >= 1;
   const meseroValido = Boolean(meseroId && meseroId.trim().length > 0);
 
@@ -234,7 +235,7 @@ export function OcuparMesaModal({
             disabled={ocuparMutation.isPending}
             onChange={(e) => {
               const val = e.target.value;
-              setComensales(val === '' ? '' : parseInt(val, 10));
+              setComensales(val === '' ? '' : Number.parseInt(val, 10));
               setMostrarSobrecupoBackend(false);
             }}
             className={cn(

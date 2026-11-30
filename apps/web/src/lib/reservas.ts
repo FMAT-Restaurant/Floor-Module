@@ -31,9 +31,13 @@ export function getHoraLocalAhora(now = new Date()): string {
 
 // Convierte la hora de pared del restaurante en un instante UTC usando su zona IANA.
 function getInicioReserva(fecha: string, hora: string): number {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha) || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(hora)) return NaN;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha) || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(hora)) {
+    return Number.NaN;
+  }
   const pared = Date.parse(`${fecha}T${hora}:00Z`);
-  if (!Number.isFinite(pared) || new Date(pared).toISOString().slice(0, 10) !== fecha) return NaN;
+  if (!Number.isFinite(pared) || new Date(pared).toISOString().slice(0, 10) !== fecha) {
+    return Number.NaN;
+  }
   let instante = pared;
   for (let intento = 0; intento < 4; intento += 1) {
     const { year, month, day, hour, minute, second } = getPartesRestaurante(new Date(instante));
@@ -43,7 +47,7 @@ function getInicioReserva(fecha: string, hora: string): number {
     instante += diferencia;
   }
   // Una hora inexistente durante un salto de horario no se puede reservar.
-  return NaN;
+  return Number.NaN;
 }
 
 export function esReservaConfirmadaFutura(reserva: ReservaDto, ahora = new Date()): boolean {

@@ -256,9 +256,10 @@ export function verificarJwtHs256(
 export function firmarJwtHs256(
   payload: Record<string, unknown>,
   secret: string = process.env.JWT_SECRET || DEFAULT_JWT_SECRET,
-  header: Record<string, unknown> = { alg: 'HS256', typ: 'JWT' },
+  header?: Record<string, unknown>,
 ): string {
-  const headerB64 = Buffer.from(JSON.stringify(header), 'utf-8').toString('base64url');
+  const headerEfectivo = header ?? { alg: 'HS256', typ: 'JWT' };
+  const headerB64 = Buffer.from(JSON.stringify(headerEfectivo), 'utf-8').toString('base64url');
   const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64url');
   const firmaB64 = createHmac('sha256', secret)
     .update(`${headerB64}.${payloadB64}`)
