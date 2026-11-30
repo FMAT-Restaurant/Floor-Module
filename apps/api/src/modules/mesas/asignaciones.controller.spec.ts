@@ -16,16 +16,27 @@ const DTO: AsignacionDto = {
 };
 
 describe('AsignacionesController (SPEC §5.3)', () => {
-  it('PUT mesas/:mesaId/mesero delega en AsignacionesService.asignar', async () => {
+  it('PUT mesas/:mesaId/mesero delega en AsignacionesService.asignar pasando usuarioActual y correlationId', async () => {
     const servicio = {
       asignar: jest.fn().mockResolvedValue(DTO),
     } as unknown as jest.Mocked<AsignacionesService>;
     const controlador = new AsignacionesController(servicio);
+    const gerenteId = 'c1000000-0000-4000-8000-000000000004';
 
-    const resultado = await controlador.asignar({ mesaId: MESA_ID }, { meseroId: MESERO_ID });
+    const resultado = await controlador.asignar(
+      { mesaId: MESA_ID },
+      { meseroId: MESERO_ID },
+      gerenteId,
+      'corr-abc-123',
+    );
 
     expect(resultado).toBe(DTO);
-    expect(servicio.asignar).toHaveBeenCalledWith(MESA_ID, { meseroId: MESERO_ID });
+    expect(servicio.asignar).toHaveBeenCalledWith(
+      MESA_ID,
+      { meseroId: MESERO_ID },
+      gerenteId,
+      'corr-abc-123',
+    );
   });
 
   it('GET asignaciones delega en AsignacionesService.listar con los filtros validados', async () => {

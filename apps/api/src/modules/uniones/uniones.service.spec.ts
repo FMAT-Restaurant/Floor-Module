@@ -82,8 +82,13 @@ describe('UnionesService.crear (BE-009 · F3 · RN-12, RN-13)', () => {
 
     expect(raiz.enTransaccion).toHaveBeenCalledTimes(1);
     expect(repo.bloquearMesas).toHaveBeenCalledWith([MESA_1, MESA_2]);
-    expect(repo.crearUnion).toHaveBeenCalledWith('Terraza', AHORA);
-    expect(repo.ocuparMesasEnUnion).toHaveBeenCalledWith([MESA_1, MESA_2], UNION_ID, AHORA);
+    expect(repo.crearUnion).toHaveBeenCalledWith('Terraza', AHORA, respuesta.sessionId);
+    expect(repo.ocuparMesasEnUnion).toHaveBeenCalledWith(
+      [MESA_1, MESA_2],
+      UNION_ID,
+      AHORA,
+      respuesta.sessionId,
+    );
     expect(repo.asignarMesero).toHaveBeenCalledWith([MESA_1, MESA_2], MESERO_ID, AHORA);
     expect(respuesta).toEqual({
       unionId: UNION_ID,

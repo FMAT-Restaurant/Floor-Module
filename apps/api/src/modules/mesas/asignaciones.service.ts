@@ -1,8 +1,15 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
-import type { AsignacionDto, AsignarMeseroRequestDto } from '@floor/shared';
+import { HttpStatus, Injectable, Optional } from '@nestjs/common';
+import {
+  EstadoMesa,
+  EVENT_TOPICS,
+  type AsignacionDto,
+  type AsignarMeseroRequestDto,
+  type DiningSessionMeseroReasignadoPayload,
+} from '@floor/shared';
 import { CODIGO_ERROR } from '../../common/errors/codigos-error';
 import { DomainException } from '../../common/errors/domain.exception';
 import { Reloj } from '../../common/reloj/reloj';
+import { OutboxService } from '../../events/outbox.service';
 import { aAsignacionDto } from './asignacion.dto.mapper';
 import type { FiltroAsignaciones } from './asignacion.registro';
 import { AsignacionesRepository } from './asignaciones.repository';
@@ -37,18 +44,26 @@ export class AsignacionesService {
   constructor(
     private readonly repositorio: AsignacionesRepository,
     private readonly reloj: Reloj,
+    @Optional() private readonly outboxService?: OutboxService,
   ) {}
 
   /**
-   * RF-010 · RF-011 · RN-16: asigna o reasigna el mesero responsable de una mesa activa.
-   * Si existe una asignación activa previa, la cierra primero (activo=false, fechaHoraFin=ahora)
+   * RF-010 · RF-011 · RN-16 · OBS-04 / TASK-45: asigna o reasigna el mesero responsable de una mesa
+   * activa. Si existe una asignación activa previa, la cierra primero (activo=false, fechaHoraFin=ahora)
    * y crea la nueva dentro de la misma transacción para respetar el índice único parcial.
+   * Si la mesa está Ocupada o tiene una sesión activa, encola `sala.dining_session.mesero_reasignado`
+   * en el Outbox dentro de la misma transacción para sincronizar propiedad BOLA en orders-backend.
    */
-  async asignar(mesaId: string, { meseroId }: AsignarMeseroRequestDto): Promise<AsignacionDto> {
+  async asignar(
+    mesaId: string,
+    { meseroId }: AsignarMeseroRequestDto,
+    reassignedBy?: string | null,
+    correlationId?: string,
+  ): Promise<AsignacionDto> {
     exigirUuid(mesaId, 'mesaId');
     exigirUuidV4(meseroId, 'meseroId');
 
-    return this.repositorio.enTransaccion(async (repo) => {
+    return this.repositorio.enTransaccion(async (repo, tx) => {
       const mesaActiva = await repo.bloquearMesaActiva(mesaId);
       if (!mesaActiva) {
         throw new DomainException(
@@ -75,6 +90,33 @@ export class AsignacionesService {
         meseroId,
         fechaHoraInicio: instante,
       });
+
+      const tieneSesionActiva =
+        mesaActiva.estadoFisico === EstadoMesa.OCUPADA || mesaActiva.sessionActualId !== null;
+
+      if (this.outboxService && tieneSesionActiva) {
+        const payload: DiningSessionMeseroReasignadoPayload = {
+          sessionId: mesaActiva.sessionActualId ?? null,
+          mesaId: mesaActiva.id,
+          tableNumber: mesaActiva.numeroMesa,
+          previousWaiterId: previa?.meseroId ?? null,
+          newWaiterId: meseroId,
+          reassignedBy: reassignedBy ?? null,
+          timestamp: instante.toISOString(),
+        };
+
+        const evento = {
+          routingKey: EVENT_TOPICS.DINING_SESSION_MESERO_REASIGNADO,
+          payload,
+          correlationId,
+        };
+
+        if (tx) {
+          await this.outboxService.enqueue(tx, evento);
+        } else {
+          await this.outboxService.enqueue(evento);
+        }
+      }
 
       return aAsignacionDto(nueva);
     });

@@ -47,21 +47,23 @@ model UnionMesa {
   fechaCreacion    DateTime    @default(now()) @map("fecha_creacion") @db.Timestamptz(6)
   fechaDisolucion  DateTime?   @map("fecha_disolucion") @db.Timestamptz(6)
   estado           EstadoUnion @default(Activa)
+  sessionActualId  String?     @map("id_sesion_actual") @db.Uuid
 
   mesas Mesa[]
 }
 
 model Mesa {
-  id            String     @id @default(dbgenerated("gen_random_uuid()")) @map("id_mesa") @db.Uuid
-  numeroMesa    Int        @map("numero_mesa")
-  capacidad     Int
-  zona          String     @db.VarChar(50)
-  estadoFisico  EstadoMesa @default(Libre) @map("estado_fisico")
-  unionMesaId   String?    @map("id_union_mesa") @db.Uuid
-  activo        Boolean    @default(true)
-  creadoEn      DateTime   @default(now()) @map("creado_en") @db.Timestamptz(6)
-  actualizadoEn DateTime   @default(now()) @updatedAt @map("actualizado_en") @db.Timestamptz(6)
-  ocupadaDesde  DateTime?  @map("ocupada_desde") @db.Timestamptz(6)
+  id              String     @id @default(dbgenerated("gen_random_uuid()")) @map("id_mesa") @db.Uuid
+  numeroMesa      Int        @map("numero_mesa")
+  capacidad       Int
+  zona            String     @db.VarChar(50)
+  estadoFisico    EstadoMesa @default(Libre) @map("estado_fisico")
+  unionMesaId     String?    @map("id_union_mesa") @db.Uuid
+  sessionActualId String?    @map("id_sesion_actual") @db.Uuid
+  activo          Boolean    @default(true)
+  creadoEn        DateTime   @default(now()) @map("creado_en") @db.Timestamptz(6)
+  actualizadoEn   DateTime   @default(now()) @updatedAt @map("actualizado_en") @db.Timestamptz(6)
+  ocupadaDesde    DateTime?  @map("ocupada_desde") @db.Timestamptz(6)
 
   unionMesa    UnionMesa?         @relation(fields: [unionMesaId], references: [id])
   reservas     Reserva[]

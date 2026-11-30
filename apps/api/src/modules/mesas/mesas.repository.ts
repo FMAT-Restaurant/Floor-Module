@@ -122,17 +122,31 @@ export class MesasRepository {
         unionMesaId: null,
         estadoFisico: estadoMesaAPrisma(desde),
       },
-      // Ninguna transición manual lleva a Ocupada: la hora de ocupación siempre se limpia.
-      data: { estadoFisico: estadoMesaAPrisma(hasta), ocupadaDesde: null },
+      // Ninguna transición manual lleva a Ocupada: la hora de ocupación y la sesión activa siempre se limpian.
+      data: {
+        estadoFisico: estadoMesaAPrisma(hasta),
+        ocupadaDesde: null,
+        sessionActualId: null,
+      },
     });
     return count === 1;
   }
 
   /**
-   * BE-006 · RN-01 · RN-04: pasa una mesa Libre a Ocupada fijando `ocupadaDesde`.
+   * BE-006 · RN-01 · RN-04: pasa una mesa Libre a Ocupada fijando `ocupadaDesde` y `sessionActualId`.
    * Devuelve false si otra petición la modificó concurrentemente.
    */
-  async ocuparMesa(mesaId: string, ocupadaDesde: Date): Promise<boolean> {
+  async ocuparMesa(
+    mesaId: string,
+    ocupadaDesde: Date,
+    sessionActualId?: string | null,
+  ): Promise<boolean> {
+    const dataOcupacion = {
+      estadoFisico: estadoMesaAPrisma(EstadoMesa.OCUPADA),
+      ocupadaDesde,
+      ...(sessionActualId !== undefined ? { sessionActualId } : {}),
+    };
+
     if (typeof this.prisma.mesa?.updateMany === 'function') {
       const { count } = await this.prisma.mesa.updateMany({
         where: {
@@ -141,10 +155,7 @@ export class MesasRepository {
           unionMesaId: null,
           estadoFisico: estadoMesaAPrisma(EstadoMesa.LIBRE),
         },
-        data: {
-          estadoFisico: estadoMesaAPrisma(EstadoMesa.OCUPADA),
-          ocupadaDesde,
-        },
+        data: dataOcupacion,
       });
       if (count === 1 && typeof this.prisma.listaEspera?.updateMany === 'function') {
         await this.prisma.listaEspera.updateMany({
@@ -164,10 +175,7 @@ export class MesasRepository {
     if (typeof this.prisma.mesa?.update === 'function') {
       await this.prisma.mesa.update({
         where: { id: mesaId },
-        data: {
-          estadoFisico: estadoMesaAPrisma(EstadoMesa.OCUPADA),
-          ocupadaDesde,
-        },
+        data: dataOcupacion,
       });
       return true;
     }

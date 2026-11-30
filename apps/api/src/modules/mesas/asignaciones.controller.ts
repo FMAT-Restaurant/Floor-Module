@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Put, Query } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, Put, Query } from '@nestjs/common';
 import {
   asignarMeseroSchema,
   listarAsignacionesQuerySchema,
@@ -10,6 +10,7 @@ import {
 } from '@floor/shared';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { PermisoSala, RequirePermissions } from '../../common/auth/auth.decorators';
+import { UsuarioActual } from '../../common/decorators/usuario-actual.decorator';
 import { AsignacionesService } from './asignaciones.service';
 
 const validarParams = new ZodValidationPipe(mesaParamSchema);
@@ -26,8 +27,10 @@ export class AsignacionesController {
   asignar(
     @Param(validarParams) { mesaId }: MesaParamDto,
     @Body(validarAsignacion) cuerpo: AsignarMeseroRequestDto,
+    @UsuarioActual() usuarioActual?: string,
+    @Headers('x-correlation-id') correlationId?: string,
   ): Promise<AsignacionDto> {
-    return this.servicio.asignar(mesaId, cuerpo);
+    return this.servicio.asignar(mesaId, cuerpo, usuarioActual ?? null, correlationId);
   }
 
   @Get('asignaciones')

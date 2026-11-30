@@ -440,7 +440,7 @@ describe('MesaEstadoService · ocupar mesa y dining session (BE-006 · SPEC §5.
         RESERVA_ID,
       );
       expect(repositorio.completarReservaEnOcupacion).toHaveBeenCalledWith(RESERVA_ID, MESA_ID);
-      expect(repositorio.ocuparMesa).toHaveBeenCalledWith(MESA_ID, ahora);
+      expect(repositorio.ocuparMesa).toHaveBeenCalledWith(MESA_ID, ahora, resultado.sessionId);
       expect(repositorio.registrarAsignacionEnOcupacion).toHaveBeenCalledWith(
         MESA_ID,
         MESERO_ID,
@@ -515,7 +515,7 @@ describe('MesaEstadoService · ocupar mesa y dining session (BE-006 · SPEC §5.
         ],
       });
       expect(repositorio.sentarEsperaEnOcupacion).toHaveBeenCalledWith(ESPERA_ID, MESA_ID);
-      expect(repositorio.ocuparMesa).toHaveBeenCalledWith(MESA_ID, ahora);
+      expect(repositorio.ocuparMesa).toHaveBeenCalledWith(MESA_ID, ahora, resultado.sessionId);
       expect(enqueueMock).toHaveBeenCalledTimes(2);
     });
 
