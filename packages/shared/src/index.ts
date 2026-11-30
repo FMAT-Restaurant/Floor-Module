@@ -21,6 +21,7 @@ export type {
 export type {
   EventEnvelope,
   DiningSessionIniciadaPayload,
+  DiningSessionMeseroReasignadoPayload,
   MesaEstadoActualizadoPayload,
   ReservaProximaAlertaPayload,
 } from './events/index.js';

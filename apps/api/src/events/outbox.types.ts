@@ -1,6 +1,7 @@
 import type { OutboxEvento, Prisma } from '@prisma/client';
 import type {
   DiningSessionIniciadaPayload,
+  DiningSessionMeseroReasignadoPayload,
   EVENT_TOPICS,
   EventEnvelope,
   MesaEstadoActualizadoPayload,
@@ -14,6 +15,8 @@ import type {
 export interface OutboxEventPayloadMap {
   [EVENT_TOPICS.DINING_SESSION_INICIADA]:
     DiningSessionIniciadaPayload | EventEnvelope<DiningSessionIniciadaPayload>;
+  [EVENT_TOPICS.DINING_SESSION_MESERO_REASIGNADO]:
+    DiningSessionMeseroReasignadoPayload | EventEnvelope<DiningSessionMeseroReasignadoPayload>;
   [EVENT_TOPICS.MESA_ESTADO_ACTUALIZADO]:
     MesaEstadoActualizadoPayload | EventEnvelope<MesaEstadoActualizadoPayload>;
   [EVENT_TOPICS.RESERVA_PROXIMA_ALERTA]:

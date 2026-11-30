@@ -183,13 +183,14 @@ describe('UnionesRepository (BE-009 · RN-12..RN-14)', () => {
         unionMesaId: null,
         estadoFisico: EstadoMesaPrisma.Limpieza_pendiente,
         ocupadaDesde: null,
+        sessionActualId: null,
       },
     });
 
     await repo.disolverUnion(UNION_ID, AHORA);
     expect(update).toHaveBeenCalledWith({
       where: { id: UNION_ID },
-      data: { estado: EstadoUnionPrisma.Disuelta, fechaDisolucion: AHORA },
+      data: { estado: EstadoUnionPrisma.Disuelta, fechaDisolucion: AHORA, sessionActualId: null },
     });
   });
 

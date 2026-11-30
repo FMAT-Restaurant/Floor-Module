@@ -133,14 +133,14 @@ export class MesaEstadoService {
         await this.sentarEsperaAsociada(repo, cuerpo.esperaId, mesa.id);
       }
 
-      const aplicada = await this.aplicarOcupacionEnRepositorio(repo, mesa.id, ahora);
+      const sessionId = randomUUID();
+      const aplicada = await this.aplicarOcupacionEnRepositorio(repo, mesa.id, ahora, sessionId);
       if (aplicada === false) {
         throw mesaNoDisponible(mesa.id, EstadoMesa.OCUPADA);
       }
 
       await this.registrarAsignacionMesero(repo, mesa.id, meseroId, ahora);
 
-      const sessionId = randomUUID();
       const timestamp = ahora.toISOString();
       const correlationIdFinal = resolverCorrelationId(correlationId);
 
@@ -329,9 +329,10 @@ export class MesaEstadoService {
     repo: MesasRepository,
     mesaId: string,
     ahora: Date,
+    sessionId: string,
   ): Promise<boolean | undefined> {
     if (typeof repo.ocuparMesa === 'function') {
-      return repo.ocuparMesa(mesaId, ahora);
+      return repo.ocuparMesa(mesaId, ahora, sessionId);
     }
     if (typeof repo.transicionarEstado === 'function') {
       return repo.transicionarEstado(mesaId, EstadoMesa.LIBRE, EstadoMesa.OCUPADA);

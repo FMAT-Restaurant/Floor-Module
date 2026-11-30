@@ -88,15 +88,15 @@ export class UnionesService {
         throw reservaProximaEnUnion(reservaProxima, this.ventanaMinutos);
       }
 
-      const unionId = await repo.crearUnion(zona, ahora);
-      const ocupadas = await repo.ocuparMesasEnUnion(mesasIds, unionId, ahora);
+      const sessionId = randomUUID();
+      const unionId = await repo.crearUnion(zona, ahora, sessionId);
+      const ocupadas = await repo.ocuparMesasEnUnion(mesasIds, unionId, ahora, sessionId);
       if (ocupadas !== mesasIds.length) {
         // Defensa ante cambios concurrentes: cualquier diferencia revierte toda la transacción.
         throw mesasNoDisponiblesParaUnion([]);
       }
       await repo.asignarMesero(mesasIds, meseroId, ahora);
 
-      const sessionId = randomUUID();
       await this.encolarEventosCreacion(tx, {
         sessionId,
         unionId,

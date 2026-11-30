@@ -1,3 +1,4 @@
+import { EstadoMesa } from '@floor/shared';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { AsignacionesRepository } from './asignaciones.repository';
 
@@ -34,15 +35,30 @@ describe('AsignacionesRepository (RN-16)', () => {
     expect(prisma.asignacionMesero.findFirst).not.toHaveBeenCalled();
   });
 
-  it('bloquearMesaActiva devuelve true cuando la mesa existe y está activa, y false cuando no', async () => {
+  it('bloquearMesaActiva devuelve los datos de la mesa bloqueada cuando existe y está activa, y null cuando no', async () => {
+    const sessionId = '22222222-3333-4444-8555-666666666666';
     const $queryRaw = jest
       .fn()
-      .mockResolvedValueOnce([{ id: MESA_ID }])
+      .mockResolvedValueOnce([
+        {
+          id: MESA_ID,
+          numeroMesa: 12,
+          estadoFisico: 'Ocupada',
+          sessionActualId: sessionId,
+          unionMesaId: null,
+        },
+      ])
       .mockResolvedValueOnce([]);
     const repositorio = new AsignacionesRepository({ $queryRaw } as unknown as PrismaService);
 
-    await expect(repositorio.bloquearMesaActiva(MESA_ID)).resolves.toBe(true);
-    await expect(repositorio.bloquearMesaActiva(MESA_ID)).resolves.toBe(false);
+    await expect(repositorio.bloquearMesaActiva(MESA_ID)).resolves.toEqual({
+      id: MESA_ID,
+      numeroMesa: 12,
+      estadoFisico: EstadoMesa.OCUPADA,
+      sessionActualId: sessionId,
+      unionMesaId: null,
+    });
+    await expect(repositorio.bloquearMesaActiva(MESA_ID)).resolves.toBeNull();
   });
 
   it('buscarActivaPorMesa devuelve null si no hay asignación activa', async () => {

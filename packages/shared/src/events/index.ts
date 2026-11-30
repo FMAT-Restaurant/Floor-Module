@@ -2,6 +2,7 @@ import { EstadoMesa } from '../enums/index.js';
 
 export const EVENT_TOPICS = {
   DINING_SESSION_INICIADA: 'sala.dining_session.iniciada',
+  DINING_SESSION_MESERO_REASIGNADO: 'sala.dining_session.mesero_reasignado',
   MESA_ESTADO_ACTUALIZADO: 'sala.mesa.estado_actualizado',
   RESERVA_PROXIMA_ALERTA: 'sala.reserva.proxima_alerta',
 } as const;
@@ -22,6 +23,16 @@ export interface DiningSessionIniciadaPayload {
   meseroId: string;
   comensales: number;
   numComensales?: number;
+  timestamp: string;
+}
+
+export interface DiningSessionMeseroReasignadoPayload {
+  sessionId: string | null;
+  mesaId: string;
+  tableNumber?: number;
+  previousWaiterId: string | null;
+  newWaiterId: string;
+  reassignedBy?: string | null;
   timestamp: string;
 }
 

@@ -1,11 +1,22 @@
 import { Injectable } from '@nestjs/common';
 import type { AsignacionMesero as FilaAsignacion, Prisma } from '@prisma/client';
+import { EstadoMesa } from '@floor/shared';
 import { PrismaService } from '../../prisma/prisma.service';
 import type {
   AsignacionRegistro,
   CrearAsignacionDatos,
   FiltroAsignaciones,
+  MesaBloqueadaAsignacion,
 } from './asignacion.registro';
+
+const ESTADOS_MESA = new Set<string>(Object.values(EstadoMesa));
+
+function aEstadoMesa(valor: string): EstadoMesa {
+  if (!ESTADOS_MESA.has(valor)) {
+    throw new Error(`Estado de mesa desconocido: ${valor}`);
+  }
+  return valor as EstadoMesa;
+}
 
 function aRegistro(fila: FilaAsignacion): AsignacionRegistro {
   return {
@@ -22,24 +33,44 @@ function aRegistro(fila: FilaAsignacion): AsignacionRegistro {
 export class AsignacionesRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  enTransaccion<T>(operacion: (repo: AsignacionesRepository) => Promise<T>): Promise<T> {
+  enTransaccion<T>(
+    operacion: (repo: AsignacionesRepository, tx: Prisma.TransactionClient) => Promise<T>,
+  ): Promise<T> {
     return this.prisma.$transaction((tx) =>
-      operacion(new AsignacionesRepository(tx as PrismaService)),
+      operacion(new AsignacionesRepository(tx as PrismaService), tx),
     );
   }
 
   /**
    * Verifica que la mesa exista y esté activa, bloqueando la fila dentro de la transacción
-   * para serializar asignaciones concurrentes sobre la misma mesa (RN-16).
+   * para serializar asignaciones concurrentes sobre la misma mesa (RN-16) y devolviendo los
+   * datos necesarios para emitir eventos Outbox (OBS-04 / TASK-45).
    */
-  async bloquearMesaActiva(mesaId: string): Promise<boolean> {
-    const filas = await this.prisma.$queryRaw<{ id: string }[]>`
-      SELECT "id_mesa" AS "id"
+  async bloquearMesaActiva(mesaId: string): Promise<MesaBloqueadaAsignacion | null> {
+    const filas = await this.prisma.$queryRaw<
+      Array<Omit<MesaBloqueadaAsignacion, 'estadoFisico'> & { estadoFisico: string }>
+    >`
+      SELECT
+        "id_mesa" AS "id",
+        "numero_mesa" AS "numeroMesa",
+        "estado_fisico"::text AS "estadoFisico",
+        "id_sesion_actual" AS "sessionActualId",
+        "id_union_mesa" AS "unionMesaId"
       FROM "Mesa"
       WHERE "id_mesa" = ${mesaId}::uuid
         AND "activo" = true
       FOR UPDATE`;
-    return filas.length > 0;
+    const fila = filas[0];
+    if (!fila) {
+      return null;
+    }
+    return {
+      id: fila.id,
+      numeroMesa: fila.numeroMesa,
+      estadoFisico: aEstadoMesa(fila.estadoFisico),
+      sessionActualId: fila.sessionActualId ?? null,
+      unionMesaId: fila.unionMesaId ?? null,
+    };
   }
 
   async buscarActivaPorMesa(mesaId: string): Promise<AsignacionRegistro | null> {

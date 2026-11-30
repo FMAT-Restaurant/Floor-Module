@@ -88,9 +88,18 @@ export class UnionesRepository {
     return filas[0] ?? null;
   }
 
-  async crearUnion(zona: string, fechaCreacion: Date): Promise<string> {
+  async crearUnion(
+    zona: string,
+    fechaCreacion: Date,
+    sessionActualId?: string | null,
+  ): Promise<string> {
     const union = await this.prisma.unionMesa.create({
-      data: { zona, fechaCreacion, estado: EstadoUnionPrisma.Activa },
+      data: {
+        zona,
+        fechaCreacion,
+        estado: EstadoUnionPrisma.Activa,
+        ...(sessionActualId !== undefined ? { sessionActualId } : {}),
+      },
       select: { id: true },
     });
     return union.id;
@@ -104,6 +113,7 @@ export class UnionesRepository {
     mesasIds: readonly string[],
     unionId: string,
     ocupadaDesde: Date,
+    sessionActualId?: string | null,
   ): Promise<number> {
     const { count } = await this.prisma.mesa.updateMany({
       where: {
@@ -112,7 +122,12 @@ export class UnionesRepository {
         unionMesaId: null,
         estadoFisico: EstadoMesaPrisma.Libre,
       },
-      data: { estadoFisico: EstadoMesaPrisma.Ocupada, unionMesaId: unionId, ocupadaDesde },
+      data: {
+        estadoFisico: EstadoMesaPrisma.Ocupada,
+        unionMesaId: unionId,
+        ocupadaDesde,
+        ...(sessionActualId !== undefined ? { sessionActualId } : {}),
+      },
     });
     if (count === mesasIds.length && typeof this.prisma.listaEspera?.updateMany === 'function') {
       await this.prisma.listaEspera.updateMany({
@@ -189,6 +204,7 @@ export class UnionesRepository {
         unionMesaId: null,
         estadoFisico: EstadoMesaPrisma.Limpieza_pendiente,
         ocupadaDesde: null,
+        sessionActualId: null,
       },
     });
     return count;
@@ -197,7 +213,7 @@ export class UnionesRepository {
   async disolverUnion(unionId: string, fechaDisolucion: Date): Promise<void> {
     await this.prisma.unionMesa.update({
       where: { id: unionId },
-      data: { estado: EstadoUnionPrisma.Disuelta, fechaDisolucion },
+      data: { estado: EstadoUnionPrisma.Disuelta, fechaDisolucion, sessionActualId: null },
     });
   }
 

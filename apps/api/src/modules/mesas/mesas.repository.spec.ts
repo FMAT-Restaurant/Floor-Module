@@ -32,7 +32,11 @@ describe('MesasRepository.transicionarEstado y ocuparMesa (RN-01, RN-04, RN-06, 
         unionMesaId: null,
         estadoFisico: EstadoMesaPrisma.Ocupada,
       },
-      data: { estadoFisico: EstadoMesaPrisma.Limpieza_pendiente, ocupadaDesde: null },
+      data: {
+        estadoFisico: EstadoMesaPrisma.Limpieza_pendiente,
+        ocupadaDesde: null,
+        sessionActualId: null,
+      },
     });
   });
 

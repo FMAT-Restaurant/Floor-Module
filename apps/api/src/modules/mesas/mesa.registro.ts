@@ -8,6 +8,7 @@ export interface MesaRegistro {
   zona: string;
   estadoFisico: EstadoMesa;
   unionMesaId: string | null;
+  sessionActualId?: string | null;
   activo: boolean;
   ocupadaDesde: Date | null;
   tieneReservaProxima?: boolean;
