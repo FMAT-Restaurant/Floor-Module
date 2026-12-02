@@ -184,21 +184,21 @@ salaModule/
   - `X-User-Roles`: Lista de roles separada por comas (`ADMINISTRADOR`, `ADMIN`, `HOST`, `MESERO`, `CAPITAN`, etc.).
   - `X-User-Permissions`: Lista de permisos específicos separada por comas (19 permisos `sala:*` o wildcard `'*'`).
   - `X-Password-Temporary`: Filtrado perimetralmente por Kong (`mustChangePassword`).
-- **Identidad y precedencia en `@floor/api` (`IdentityGuard`):** Cuando llegan cabeceras confiables propagadas por Kong (`X-User-Id` y al menos un rol o permiso en `X-User-Roles` / `X-User-Permissions`), éstas tienen precedencia sobre `Authorization` para aprovechar el perímetro incluso cuando Kong reenvía el Bearer JWT. En desarrollo independiente sin Kong, valida `Authorization: Bearer <token>` HS256 usando `JWT_SECRET`.
-- **Autorización PBAC (`PermissionsGuard`):** Sustituye al antiguo `RolesGuard`. Evalúa el decorador `@RequirePermissions(PermisoSala.*)` contra las 19 claves `sala:*` (`SPEC §1.1`), concediendo bypass únicamente a `userType === 'ADMIN'`, roles `ADMINISTRADOR`/`ADMIN` o permiso wildcard `'*'`.
-- **Microfrontend federado (`salaApp`):** `@floor/web` se expone mediante `@originjs/vite-plugin-federation` en el puerto `:5174` (`/assets/remoteEntry.js`, `exposes: { './App': './src/App.tsx' }`, `shared: ['react', 'react-dom']`), servido en contenedores por Nginx `:80 -> 5174` con CORS habilitado y `try_files $uri =404` en `/assets/`.
+- **Identidad y precedencia en `@floor/api` (`IdentityGuard`):** Valida siempre `Authorization: Bearer <token>` HS256 usando `JWT_SECRET` obligatorio (sin fallback hardcodeado y exigiendo `exp`). Las cabeceras `X-User-*` solo se aceptan cuando `GATEWAY_SHARED_SECRET` está configurado y la petición presenta un `X-Gateway-Secret` coincidente en tiempo constante (protección anti-spoofing si se alcanza la red interna).
+- **Autorización PBAC (`PermissionsGuard`):** Sustituye al antiguo `RolesGuard`. Evalúa el decorador `@RequirePermissions(PermisoSala.*)` exclusivamente contra `request.user` (sin fallback a cabeceras crudas), concediendo bypass únicamente a `userType === 'ADMIN'`, roles `ADMINISTRADOR`/`ADMIN` o permiso wildcard `'*'`.
+- **Microfrontend federado (`salaApp`):** `@floor/web` se expone mediante `@originjs/vite-plugin-federation` en el puerto `:5174` (`/assets/remoteEntry.js`, `exposes: { './App': './src/App.tsx' }`, `shared: ['react', 'react-dom']`), servido en contenedores por Nginx `:80 -> 5174` con CORS habilitado, cabeceras defensivas (`Content-Security-Policy`, `X-Content-Type-Options`, `X-Frame-Options`) y `try_files $uri =404` en `/assets/`.
 - **Integración con `Auth-Frontend` Shell (`:3000`):** `App.tsx` acepta `{ token, currentUser, theme }`, lee la sesión compartida `localStorage` `'fmat_restaurant_auth_session'` como respaldo, sincroniza variables CSS `[data-theme="dark"]` sin modificar `body` global, reutiliza o provee `QueryClientProvider` y `SalaSocketProvider` de forma autónoma y aplica `SalaAuthContext` para ocultar pestañas y acciones no autorizadas.
-- **Conectividad REST y WebSocket:** En ejecución federada/producción, si `VITE_API_BASE_URL` está vacío se autodetecta `<protocol>//<window.location.hostname>:8000/api/v1/floor` (Kong API Gateway, fallback `http://localhost:8000/api/v1/floor`), y los WebSockets de Socket.IO namespace `/sala` apuntan directo al backend usando `VITE_WS_URL` o autodetectando el host remoto desde `import.meta.url` en puerto `:8085` (fallback `http://localhost:8085/sala`), ya que Kong no expone ruta `/socket.io`. El cliente envía `auth: { token: 'Bearer <token>' }` en el handshake.
-- **Sincronización asíncrona de personal (RabbitMQ):** Auth publica eventos en el topic exchange `restaurant.staff.events` con routing keys `staff.*` (`staff.created`, `staff.roles.updated`, `staff.status.changed`, `staff.deleted`).
+- **Conectividad REST y WebSocket:** En ejecución federada/producción, si `VITE_API_BASE_URL` está vacío se autodetecta `<protocol>//<window.location.hostname>:8000/api/v1/floor` (Kong API Gateway, fallback `http://localhost:8000/api/v1/floor`), y los WebSockets de Socket.IO namespace `/sala` se enrutan a través del proxy Nginx del módulo (`:5174/socket.io/`, configurable con `VITE_WS_URL`) sin exponer externamente el puerto interno `:8085` del backend. El cliente envía `auth: { token: 'Bearer <token>' }` en el handshake y emite `joinRoom` según sus permisos PBAC.
+- **Catálogo de personal (meseros):** Consistente con `ADR-003` (Sala no consume eventos externos), el frontend consulta en vivo el directorio de meseros activos directamente a Auth-Backend mediante `GET /api/v1/staff?role=MESERO&isActive=true` (vía Kong `:8000` o `VITE_AUTH_API_BASE_URL`).
 
 ## 9. Observabilidad
 
 | Señal | Estado | Objetivo | RNF |
 |---|---|---|---|
-| Logs | Nest Logger por defecto | Logs JSON estructurados con `correlationId`, `userId`, `route`, `durationMs`; números de teléfono enmascarados. | RNF-011 |
+| Logs | Implementado (`JsonLogger`) | Logs JSON puros por línea (sin ANSI) con `correlationId`, `userId`, `route`, auditoría `401`/`403` y enmascaramiento de teléfonos/PII. | RNF-011 |
 | Métricas | Planificado | Métricas Prometheus: latencia p95 HTTP, eventos outbox pendientes, conexiones WS, conteo de 409 por código. | RNF-001, RNF-002, RNF-005 |
 | Trazas | Planificado | OpenTelemetry HTTP → DB → AMQP; `correlationId` propagado en cabeceras de mensaje RabbitMQ. | RNF-011 |
-| Salud | Planificado | `GET /health` reportando conectividad con PostgreSQL y RabbitMQ. | RNF-006 |
+| Salud | Implementado | `GET /health` y `GET /api/v1/floor/health` (`@Public()`) reportando conectividad con PostgreSQL y RabbitMQ. | RNF-006 |
 
 ## 10. Despliegue y entornos
 
@@ -259,7 +259,7 @@ salaModule/
 
 **ADR-007 — Autenticación delegada al API Gateway con fallback local HS256** · Aceptado · Motivado por RNF-007
 - *Contexto:* Auth y Gateway gestionan firmas JWT y tokens de acceso centralizados para toda la plataforma.
-- *Decisión:* Sala confía en las cabeceras sanitizadas inyectadas por el Gateway (`X-User-Id`, `X-Staff-Id`, `X-User-Roles`, `X-User-Permissions`). Para desarrollo local desacoplado, `@floor/api` valida directamente tokens `HS256` con `JWT_SECRET=fmat-restaurant-auth-secret-key-2026` e `iss: "urn:fmat:restaurant:auth"`.
+- *Decisión:* Sala valida siempre tokens `HS256` (`iss: "urn:fmat:restaurant:auth"`, claim `exp` obligatorio) usando la variable de entorno obligatoria `JWT_SECRET` (sin secreto embebido en código), y acepta cabeceras perimetrales (`X-User-Id`, `X-Staff-Id`, `X-User-Type`, `X-User-Roles`, `X-User-Permissions`) únicamente cuando el Gateway se autentica con `GATEWAY_SHARED_SECRET`.
 - *Consecuencias:* Arquitectura sin estado, desacoplamiento de credenciales y compatibilidad transparente entre desarrollo local y despliegue perimetral.
 
 **ADR-008 — Liberación de mesas sólo por confirmación operativa** · Aceptado · Motivado por RNF-014

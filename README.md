@@ -49,24 +49,36 @@ Para más detalles sobre las decisiones de diseño y trade-offs evaluados, consu
 * [pnpm](https://pnpm.io/) (`npm install -g pnpm` o `corepack enable pnpm`)
 * [Docker](https://www.docker.com/) y Docker Compose
 
-### 2. Levantar Servicios de Infraestructura (Postgres + RabbitMQ)
+### 2. Configurar Variables de Entorno y Levantar Servicios
+Copia `.env.example` a `.env` y define `JWT_SECRET` (obligatorio en arranque del API; no existe secreto embebido):
 ```bash
+cp .env.example .env
 docker compose up -d
 ```
 * **PostgreSQL:** `localhost:5432` (`user: postgres`, `db: floor_module_db`)
 * **RabbitMQ UI:** `http://localhost:15672` (`user: guest`, `password: guest`)
+* **Frontend / Proxy Nginx (`floor-frontend`):** `http://localhost:5174` (proxea `/api/v1/floor`, `/sala/` y `/socket.io/` hacia `floor-backend:8085` dentro de la red interna Docker; `:8085` no se expone públicamente).
 
 ### 3. Instalar Dependencias
 ```bash
 pnpm install
 ```
 
-### 4. Ejecutar Entorno de Desarrollo (API + Web)
+### 4. Ejecutar Entorno de Desarrollo Local (API + Web)
 ```bash
 pnpm dev
 ```
-* **Frontend:** `http://localhost:3000`
-* **API Backend:** `http://localhost:3001`
+* **Frontend (Vite / Module Federation):** `http://localhost:5174`
+* **API Backend (NestJS local):** `http://localhost:8085` (prefijo canónico `/api/v1/floor`)
+
+### 5. Despliegue Integrado con Kong vs Standalone
+* **Integrado con Kong / Shell (`:3000`):** Por defecto `@floor/web` apunta las llamadas REST al API Gateway (`http://<host>:8000/api/v1/floor`) y los WebSockets al proxy `/socket.io/` del propio módulo (`http://<host>:5174/sala`).
+* **Standalone (sin Kong):** Define en build/entorno `VITE_API_BASE_URL=/api/v1/floor` (o `http://localhost:5174/api/v1/floor`) y opcionalmente `VITE_WS_URL=http://localhost:5174` para enrutar todo el tráfico a través del proxy Nginx local.
+* **Variables clave de seguridad (`@floor/api`):**
+  * `JWT_SECRET`: secreto HS256 compartido con `Auth-Backend` (requerido).
+  * `GATEWAY_SHARED_SECRET`: opcional; si se define, solo las peticiones con cabecera `X-Gateway-Secret` coincidente pueden usar cabeceras `X-User-*` propagadas por el gateway.
+  * `RESERVA_PROXIMA_VENTANA_MINUTOS`: ventana de anticipación para alertas y bandera `tieneReservaProxima` (default `30`).
+  * `RESERVA_NO_SHOW_TOLERANCIA_MINUTOS`: tolerancia mínima en servidor tras `horaInicio` para marcar `No-show` (default `15`).
 
 ---
 

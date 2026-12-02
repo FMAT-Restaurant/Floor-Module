@@ -142,7 +142,7 @@ sequenceDiagram
         SALA->>B: publish "sala.dining_session.iniciada" {sessionId, unionId, mesasIds: [2, 3], meseroId}
         SALA->>B: publish "sala.mesa.estado_actualizado" {mesas: [2, 3], estado: "Ocupada", unionId}
     else Al menos una mesa no está disponible
-        SALA-->>GW: 400 Bad Request {error: "Una o más mesas no están libres"}
+        SALA-->>GW: 409 Conflict {error: "Una o más mesas no están libres"}
         GW-->>H: Operación rechazada
     end
 

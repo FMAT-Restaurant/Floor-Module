@@ -202,7 +202,7 @@ Construir EsperaModule para registrar comensales en espera presencial. Conectar 
 ### Epica BE-8: Seguridad, Observabilidad y Suite Transversal
 
 #### BE-011: Implementar guards de autenticacion, roles, correlacion y health check
-Implementar IdentityGuard y RolesGuard para consumir la identidad provista por el Gateway (o validar JWT HS256 localmente con JWT_SECRET=fmat-restaurant-auth-secret-key-2026), rechazar contraseñas provisionales (X-Password-Temporary), CorrelationInterceptor para propagar x-correlation-id en logs JSON estructurados, y el endpoint GET /health verificando PostgreSQL y RabbitMQ.
+Implementar IdentityGuard y RolesGuard para consumir la identidad provista por el Gateway (y validar JWT HS256 con la variable de entorno obligatoria `JWT_SECRET`), rechazar contraseñas provisionales (X-Password-Temporary), CorrelationInterceptor para propagar x-correlation-id en logs JSON estructurados, y el endpoint GET /health verificando PostgreSQL y RabbitMQ.
 - Requisitos: RNF-006, RNF-007, RNF-011, SPEC.md seccion 1, seccion 5.7, ARCHITECTURE.md seccion 8 y seccion 9
 - Dependencias: BE-001, BE-004
 - Criterios de aceptacion:
@@ -426,7 +426,7 @@ El plan se estructura en 3 hitos de desarrollo iterativo. Backend y Frontend ava
 ## Brechas Detectadas, Riesgos de Planificacion y Decisiones Pendientes
 
 ### Brechas Detectadas
-1. *(Resuelto)* Contrato de cabeceras de autenticacion del Gateway (Q4): Resuelto con el equipo de Auth. El Gateway inyecta `X-User-Id` (UUID v4 de `sub`), `X-Staff-Id` (`staffId`, ej: `"M000104"`), `X-User-Roles` (separado por comas) y `X-Password-Temporary`. En desarrollo local independiente sin Gateway, `@floor/api` valida JWT directamente con `HS256` y `JWT_SECRET=fmat-restaurant-auth-secret-key-2026`.
+1. *(Resuelto)* Contrato de cabeceras de autenticacion del Gateway (Q4): Resuelto con el equipo de Auth. El Gateway inyecta `X-User-Id` (UUID v4 de `sub`), `X-Staff-Id` (`staffId`, ej: `"M000104"`), `X-User-Roles` (separado por comas) y `X-Password-Temporary`, y reenvía `Authorization: Bearer`. `@floor/api` valida JWT con `HS256` mediante la variable de entorno obligatoria `JWT_SECRET` (sin valor hardcodeado).
 2. *(Resuelto)* Formato de identificador de mesero externo (Q2): Resuelto. `id_mesero` / `meseroId` es estrictamente UUID v4 correspondiente al claim `sub`. Para comandas e impresion visible se propaga opcionalmente `staffId` (`X-Staff-Id`).
 3. Transporte de WebSockets y Handshake: El cliente transmite el token en `auth: { token: 'Bearer <token>' }` (o query param fallback `?token=...`) al conectarse a Socket.io en `/sala`.
 
