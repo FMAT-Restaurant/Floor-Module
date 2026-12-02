@@ -5,7 +5,6 @@ import { CODIGO_ERROR } from '../errors/codigos-error';
 import { DomainException } from '../errors/domain.exception';
 
 export const JWT_ISSUER = 'urn:fmat:restaurant:auth';
-export const DEFAULT_JWT_SECRET = 'fmat-restaurant-auth-secret-key-2026';
 
 export const PATRON_UUID_V4 =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -19,6 +18,7 @@ export interface JwtPayload {
   sub?: unknown;
   userId?: unknown;
   staffId?: unknown;
+  userType?: unknown;
   roles?: unknown;
   role?: unknown;
   permissions?: unknown;
@@ -34,11 +34,12 @@ export interface JwtVerificado {
   sub: string;
   userId: string;
   staffId?: string;
+  userType?: string;
   roles: string[];
   permissions: string[];
   iss: string;
   iat?: number;
-  exp?: number;
+  exp: number;
   nbf?: number;
   mustChangePassword?: boolean;
   payload: JwtPayload;
@@ -47,6 +48,63 @@ export interface JwtVerificado {
 export interface OpcionesVerificacionJwt {
   secret?: string;
   lanzarEnPasswordTemporal?: boolean;
+}
+
+export interface IdentidadEvaluacionAdmin {
+  userType?: string;
+  roles?: readonly string[];
+  permissions?: readonly string[];
+}
+
+export function obtenerJwtSecret(secretExplicito?: string): string | null {
+  const candidato = secretExplicito ?? process.env.JWT_SECRET;
+  if (typeof candidato !== 'string') {
+    return null;
+  }
+  const limpio = candidato.trim();
+  return limpio.length > 0 ? limpio : null;
+}
+
+/**
+ * HALL-03 / RNF-007: fuerza fail-fast al arrancar la API si falta `JWT_SECRET`.
+ */
+export function exigirJwtSecretConfigurado(secretExplicito?: string): string {
+  const secreto = obtenerJwtSecret(secretExplicito);
+  if (!secreto) {
+    throw new Error(
+      'Configuración inválida: la variable de entorno JWT_SECRET es obligatoria y no puede estar vacía',
+    );
+  }
+  return secreto;
+}
+
+/**
+ * HALL-04 / SPEC §1.1: evaluación canónica de bypass administrativo compartida entre
+ * REST (IdentityGuard / PermissionsGuard) y WebSocket (SalaWebSocketGateway).
+ */
+export function esAdminIdentidad(identidad: IdentidadEvaluacionAdmin | null | undefined): boolean {
+  if (!identidad) {
+    return false;
+  }
+  if (
+    typeof identidad.userType === 'string' &&
+    identidad.userType.trim().toUpperCase() === 'ADMIN'
+  ) {
+    return true;
+  }
+  if (
+    Array.isArray(identidad.roles) &&
+    identidad.roles.some((rol) => {
+      const upper = typeof rol === 'string' ? rol.trim().toUpperCase() : '';
+      return upper === 'ADMINISTRADOR' || upper === 'ADMIN';
+    })
+  ) {
+    return true;
+  }
+  return (
+    Array.isArray(identidad.permissions) &&
+    identidad.permissions.some((perm) => typeof perm === 'string' && perm.trim() === '*')
+  );
 }
 
 export function esUuidV4Valido(valor: unknown): valor is string {
@@ -142,18 +200,72 @@ function verificarFirmaHs256(
   return timingSafeEqual(firmaRecibida, firmaEsperada);
 }
 
-function validarTiemposJwt(payload: JwtPayload, ahoraSegundos: number): boolean {
-  if (payload.exp !== undefined) {
-    if (typeof payload.exp !== 'number' || ahoraSegundos >= payload.exp) {
-      return false;
-    }
+/**
+ * HALL-12: exige obligatoriamente claim `exp` numérico finito vigente y respeta `nbf` si existe.
+ */
+function validarTiemposJwt(payload: JwtPayload, ahoraSegundos: number): number | null {
+  if (
+    typeof payload.exp !== 'number' ||
+    !Number.isFinite(payload.exp) ||
+    ahoraSegundos >= payload.exp
+  ) {
+    return null;
   }
   if (payload.nbf !== undefined) {
-    if (typeof payload.nbf !== 'number' || ahoraSegundos < payload.nbf) {
-      return false;
+    if (
+      typeof payload.nbf !== 'number' ||
+      !Number.isFinite(payload.nbf) ||
+      ahoraSegundos < payload.nbf
+    ) {
+      return null;
     }
   }
-  return true;
+  return payload.exp;
+}
+
+function extraerPartesJwtHs256(token: string | null | undefined): [string, string, string] | null {
+  const tokenNormalizado = normalizarBearerToken(token);
+  if (!tokenNormalizado) {
+    return null;
+  }
+  const partes = tokenNormalizado.split('.');
+  if (partes.length !== 3 || partes.some((p) => p.length === 0)) {
+    return null;
+  }
+  const [headerB64, payloadB64, firmaB64] = partes;
+  const header = decodificarJsonBase64Url<JwtHeader>(headerB64);
+  if (header?.alg !== 'HS256') {
+    return null;
+  }
+  return [headerB64, payloadB64, firmaB64];
+}
+
+function extraerSubValido(payload: JwtPayload): string | null {
+  const candidato =
+    typeof payload.sub === 'string' && payload.sub.trim().length > 0
+      ? payload.sub.trim()
+      : typeof payload.userId === 'string' && payload.userId.trim().length > 0
+        ? payload.userId.trim()
+        : '';
+  return esUuidV4Valido(candidato) ? candidato : null;
+}
+
+function extraerStaffId(valor: unknown): string | undefined {
+  if (typeof valor === 'string' && valor.trim().length > 0) {
+    return valor.trim();
+  }
+  if (typeof valor === 'number' && Number.isFinite(valor)) {
+    return String(valor);
+  }
+  return undefined;
+}
+
+function extraerUserType(valor: unknown): string | undefined {
+  if (typeof valor !== 'string') {
+    return undefined;
+  }
+  const limpio = valor.trim().toUpperCase();
+  return limpio.length > 0 ? limpio : undefined;
 }
 
 export function lanzarErrorPasswordTemporal(): never {
@@ -165,57 +277,37 @@ export function lanzarErrorPasswordTemporal(): never {
 }
 
 /**
- * Valida un token JWT con algoritmo HS256 (SPEC.md §1, §6.2, ADR-007):
- * - Firma HMAC-SHA256 con `JWT_SECRET`
- * - `alg === 'HS256'`
- * - `iss === 'urn:fmat:restaurant:auth'`
- * - Vigencia (`exp`, `nbf`)
+ * Valida un token JWT con algoritmo HS256 (SPEC.md §1, §6.2, ADR-007, HALL-03, HALL-04, HALL-12):
+ * - Secreto obligatorio desde `opciones.secret` o `process.env.JWT_SECRET` (sin fallback embebido)
+ * - `alg === 'HS256'` e `iss === 'urn:fmat:restaurant:auth'`
+ * - Vigencia estricta (`exp` obligatorio, `nbf` respetado)
  * - `sub` (o `userId`) como UUID v4 válido
+ * - Extracción de `userType`, `roles` y `permissions`
  * - Rechazo de `mustChangePassword === true`
  */
 export function verificarJwtHs256(
   token: string | null | undefined,
   opciones: OpcionesVerificacionJwt = {},
 ): JwtVerificado | null {
-  const tokenNormalizado = normalizarBearerToken(token);
-  if (!tokenNormalizado) {
-    return null;
-  }
-
-  const partes = tokenNormalizado.split('.');
-  if (partes.length !== 3 || partes.some((p) => p.length === 0)) {
+  const partes = extraerPartesJwtHs256(token);
+  const secreto = obtenerJwtSecret(opciones.secret);
+  if (!partes || !secreto) {
     return null;
   }
 
   const [headerB64, payloadB64, firmaB64] = partes;
-  const header = decodificarJsonBase64Url<JwtHeader>(headerB64);
-  if (!header || header.alg !== 'HS256') {
-    return null;
-  }
-
-  const secreto = opciones.secret ?? (process.env.JWT_SECRET || DEFAULT_JWT_SECRET);
   if (!verificarFirmaHs256(headerB64, payloadB64, firmaB64, secreto)) {
     return null;
   }
 
   const payload = decodificarJsonBase64Url<JwtPayload>(payloadB64);
-  if (!payload || payload.iss !== JWT_ISSUER) {
+  if (payload?.iss !== JWT_ISSUER) {
     return null;
   }
 
-  const ahoraSegundos = Math.floor(Date.now() / 1000);
-  if (!validarTiemposJwt(payload, ahoraSegundos)) {
-    return null;
-  }
-
-  const rawSub =
-    typeof payload.sub === 'string' && payload.sub.trim().length > 0
-      ? payload.sub.trim()
-      : typeof payload.userId === 'string' && payload.userId.trim().length > 0
-        ? payload.userId.trim()
-        : '';
-
-  if (!esUuidV4Valido(rawSub)) {
+  const exp = validarTiemposJwt(payload, Math.floor(Date.now() / 1000));
+  const rawSub = extraerSubValido(payload);
+  if (exp === null || !rawSub) {
     return null;
   }
 
@@ -226,24 +318,16 @@ export function verificarJwtHs256(
     return null;
   }
 
-  const roles = extraerRolesValidos(payload.roles ?? payload.role);
-  const permissions = parsearListaClaim(payload.permissions);
-  const staffId =
-    typeof payload.staffId === 'string' && payload.staffId.trim().length > 0
-      ? payload.staffId.trim()
-      : typeof payload.staffId === 'number' && Number.isFinite(payload.staffId)
-        ? String(payload.staffId)
-        : undefined;
-
   return {
     sub: rawSub,
     userId: rawSub,
-    staffId,
-    roles,
-    permissions,
+    staffId: extraerStaffId(payload.staffId),
+    userType: extraerUserType(payload.userType),
+    roles: extraerRolesValidos(payload.roles ?? payload.role),
+    permissions: parsearListaClaim(payload.permissions),
     iss: JWT_ISSUER,
     iat: typeof payload.iat === 'number' ? payload.iat : undefined,
-    exp: typeof payload.exp === 'number' ? payload.exp : undefined,
+    exp,
     nbf: typeof payload.nbf === 'number' ? payload.nbf : undefined,
     mustChangePassword: false,
     payload,
@@ -251,17 +335,18 @@ export function verificarJwtHs256(
 }
 
 /**
- * Firma un token JWT con algoritmo HS256 (útil para desarrollo local y pruebas).
+ * Firma un token JWT con algoritmo HS256 (requiere secreto explícito o `JWT_SECRET` en entorno).
  */
 export function firmarJwtHs256(
   payload: Record<string, unknown>,
-  secret: string = process.env.JWT_SECRET || DEFAULT_JWT_SECRET,
+  secret?: string,
   header?: Record<string, unknown>,
 ): string {
+  const secretoEfectivo = exigirJwtSecretConfigurado(secret);
   const headerEfectivo = header ?? { alg: 'HS256', typ: 'JWT' };
   const headerB64 = Buffer.from(JSON.stringify(headerEfectivo), 'utf-8').toString('base64url');
   const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64url');
-  const firmaB64 = createHmac('sha256', secret)
+  const firmaB64 = createHmac('sha256', secretoEfectivo)
     .update(`${headerB64}.${payloadB64}`)
     .digest('base64url');
   return `${headerB64}.${payloadB64}.${firmaB64}`;

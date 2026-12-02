@@ -1,9 +1,10 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { CanActivate, ExecutionContext, HttpStatus, Injectable, Optional } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 import { IS_PUBLIC_KEY, type AuthenticatedUser } from '../auth/auth.decorators';
 import {
-  DEFAULT_JWT_SECRET,
+  esAdminIdentidad,
   esUuidV4Valido,
   extraerRolesValidos,
   firmarJwtHs256,
@@ -15,13 +16,15 @@ import {
 import { CODIGO_ERROR } from '../errors/codigos-error';
 import { DomainException } from '../errors/domain.exception';
 
-export { DEFAULT_JWT_SECRET, firmarJwtHs256, JWT_ISSUER, verificarJwtHs256 };
+export { firmarJwtHs256, JWT_ISSUER, verificarJwtHs256 };
 
 export const HEADER_USER_ID = 'x-user-id';
 export const HEADER_STAFF_ID = 'x-staff-id';
+export const HEADER_USER_TYPE = 'x-user-type';
 export const HEADER_USER_ROLES = 'x-user-roles';
 export const HEADER_USER_PERMISSIONS = 'x-user-permissions';
 export const HEADER_PASSWORD_TEMPORARY = 'x-password-temporary';
+export const HEADER_GATEWAY_SECRET = 'x-gateway-secret';
 
 export interface RequestConIdentidad extends Request {
   user?: AuthenticatedUser;
@@ -37,15 +40,46 @@ function leerCabecera(headers: Record<string, unknown>, nombre: string): string 
   return typeof valor === 'string' ? valor.trim() : undefined;
 }
 
+function coincideSecretoConstante(recibido: string, esperado: string): boolean {
+  const digestRecibido = createHash('sha256').update(recibido).digest();
+  const digestEsperado = createHash('sha256').update(esperado).digest();
+  return timingSafeEqual(digestRecibido, digestEsperado);
+}
+
 /**
- * BE-011 · Guard de autenticación perimetral (Kong) con fallback local JWT HS256
- * (SPEC.md §1, ARCHITECTURE.md §8, ADR-007).
- * - Consume `X-User-Id`, `X-Staff-Id`, `X-User-Roles` y `X-User-Permissions` inyectadas por Kong.
- * - Si `X-Password-Temporary` es `'true'` o el JWT contiene `mustChangePassword === true`,
- *   rechaza con HTTP 403 `PASSWORD_CHANGE_REQUIRED`.
- * - Valida que `X-User-Id` / `sub` sea UUID v4 válido y que exista al menos un rol canónico válido.
- * - Si las cabeceras de Kong no están presentes, valida el token Bearer JWT con firma HS256
- *   y emisor estricto `urn:fmat:restaurant:auth`.
+ * HALL-01: las cabeceras `X-User-*` solo son confiables si existe `GATEWAY_SHARED_SECRET`
+ * configurado en el entorno y coincide exactamente con `X-Gateway-Secret`.
+ */
+function esGatewayConfiable(headers: Record<string, unknown>): boolean {
+  const secretoEsperado = process.env.GATEWAY_SHARED_SECRET?.trim();
+  if (!secretoEsperado) {
+    return false;
+  }
+  const secretoRecibido = leerCabecera(headers, HEADER_GATEWAY_SECRET);
+  if (!secretoRecibido) {
+    return false;
+  }
+  return coincideSecretoConstante(secretoRecibido, secretoEsperado);
+}
+
+function tieneAccesoMinimo(identidad: {
+  userType?: string;
+  roles: readonly string[];
+  permissions: readonly string[];
+}): boolean {
+  return (
+    identidad.roles.length > 0 || identidad.permissions.length > 0 || esAdminIdentidad(identidad)
+  );
+}
+
+/**
+ * BE-011 / HALL-01 / HALL-04 / HALL-12 · Guard de autenticación con defensa en profundidad:
+ * - Valida siempre `Authorization: Bearer <jwt>` HS256 (firma, `iss`, `exp` obligatorio, `sub` UUID v4).
+ * - Solo acepta cabeceras perimetrales `X-User-*` cuando el gateway se autentica con
+ *   `X-Gateway-Secret` coincidente con `GATEWAY_SHARED_SECRET`; en caso contrario las ignora.
+ * - Rechaza `X-Password-Temporary: true` (cuando proviene de gateway confiable) o
+ *   `mustChangePassword === true` en JWT con HTTP 403 `PASSWORD_CHANGE_REQUIRED`.
+ * - Propaga `userType` (incluyendo bypass administrativo `userType === 'ADMIN'`) a `request.user`.
  */
 @Injectable()
 export class IdentityGuard implements CanActivate {
@@ -62,30 +96,13 @@ export class IdentityGuard implements CanActivate {
 
     const request = context.switchToHttp().getRequest<RequestConIdentidad>();
     const headers = (request?.headers ?? {}) as Record<string, unknown>;
+    const gatewayVerificado = esGatewayConfiable(headers);
 
-    const passwordTemporary = leerCabecera(headers, HEADER_PASSWORD_TEMPORARY);
-    if (passwordTemporary?.trim().toLowerCase() === 'true') {
-      lanzarErrorPasswordTemporal();
-    }
-
-    const tieneHeadersKong =
-      leerCabecera(headers, HEADER_USER_ID) !== undefined ||
-      leerCabecera(headers, HEADER_USER_ROLES) !== undefined ||
-      leerCabecera(headers, HEADER_USER_PERMISSIONS) !== undefined;
-
-    // Prioridad perimetral: cuando Kong inyecta headers X-User-*, consumimos su identidad
-    // validada (incluso si Kong también reenvía Authorization: Bearer ...).
-    if (tieneHeadersKong) {
-      const identidadKong = this.extraerIdentidadDesdeKong(headers);
-      if (identidadKong !== null) {
-        request.user = identidadKong;
-        return true;
+    if (gatewayVerificado) {
+      const passwordTemporary = leerCabecera(headers, HEADER_PASSWORD_TEMPORARY);
+      if (passwordTemporary?.trim().toLowerCase() === 'true') {
+        lanzarErrorPasswordTemporal();
       }
-      throw new DomainException(
-        HttpStatus.UNAUTHORIZED,
-        CODIGO_ERROR.NO_AUTENTICADO,
-        'Credenciales de identidad faltantes o inválidas',
-      );
     }
 
     const tieneHeaderAuth = leerCabecera(headers, 'authorization') !== undefined;
@@ -95,14 +112,24 @@ export class IdentityGuard implements CanActivate {
         request.user = identidadJwt;
         return true;
       }
-      throw new DomainException(
-        HttpStatus.UNAUTHORIZED,
-        CODIGO_ERROR.NO_AUTENTICADO,
-        'Credenciales de identidad faltantes o inválidas',
-      );
+      if (!gatewayVerificado) {
+        throw this.noAutenticado();
+      }
     }
 
-    throw new DomainException(
+    if (gatewayVerificado) {
+      const identidadKong = this.extraerIdentidadDesdeKong(headers);
+      if (identidadKong !== null) {
+        request.user = identidadKong;
+        return true;
+      }
+    }
+
+    throw this.noAutenticado();
+  }
+
+  private noAutenticado(): DomainException {
+    return new DomainException(
       HttpStatus.UNAUTHORIZED,
       CODIGO_ERROR.NO_AUTENTICADO,
       'Credenciales de identidad faltantes o inválidas',
@@ -121,10 +148,7 @@ export class IdentityGuard implements CanActivate {
     const rawUserId = leerCabecera(headers, HEADER_USER_ID);
     const rawRoles = leerCabecera(headers, HEADER_USER_ROLES);
     const rawPermissions = leerCabecera(headers, HEADER_USER_PERMISSIONS);
-
-    if (rawUserId === undefined && rawRoles === undefined && rawPermissions === undefined) {
-      return null;
-    }
+    const rawUserType = leerCabecera(headers, HEADER_USER_TYPE);
 
     if (!esUuidV4Valido(rawUserId)) {
       return null;
@@ -132,7 +156,9 @@ export class IdentityGuard implements CanActivate {
 
     const roles = extraerRolesValidos(rawRoles);
     const permissions = parsearListaSeparadaPorComas(rawPermissions);
-    if (roles.length === 0 && permissions.length === 0) {
+    const userType = rawUserType && rawUserType.length > 0 ? rawUserType.toUpperCase() : undefined;
+
+    if (!tieneAccesoMinimo({ userType, roles, permissions })) {
       return null;
     }
 
@@ -141,6 +167,7 @@ export class IdentityGuard implements CanActivate {
     return {
       userId: rawUserId.trim(),
       staffId: rawStaffId && rawStaffId.length > 0 ? rawStaffId : undefined,
+      ...(userType ? { userType } : {}),
       roles,
       permissions,
     };
@@ -160,13 +187,14 @@ export class IdentityGuard implements CanActivate {
     const verificado = verificarJwtHs256(coincidencia[1], {
       lanzarEnPasswordTemporal: true,
     });
-    if (!verificado || (verificado.roles.length === 0 && verificado.permissions.length === 0)) {
+    if (!verificado || !tieneAccesoMinimo(verificado)) {
       return null;
     }
 
     return {
       userId: verificado.userId,
       staffId: verificado.staffId,
+      ...(verificado.userType ? { userType: verificado.userType } : {}),
       roles: verificado.roles,
       permissions: verificado.permissions,
     };

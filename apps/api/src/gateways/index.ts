@@ -13,9 +13,9 @@ export {
   type SalaTematica,
 } from './sala.gateway';
 export {
-  DEFAULT_JWT_SECRET,
   extraerTokenHandshake,
   firmarTokenJwtHs256,
+  JWT_ISSUER,
   verificarTokenJwtHs256,
   type WsJwtPayload,
 } from './ws-jwt.util';
