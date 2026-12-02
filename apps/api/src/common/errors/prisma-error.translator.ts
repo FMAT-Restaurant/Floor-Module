@@ -49,6 +49,15 @@ function coincide(regla: ReglaTraduccion, error: Error): boolean {
   return JSON.stringify(error.meta?.target ?? '').includes(regla.campoUnico);
 }
 
+function esErrorByteNuloUtf8(error: Error): boolean {
+  const msg = error.message.toLowerCase();
+  return (
+    msg.includes('22021') ||
+    msg.includes('invalid byte sequence for encoding') ||
+    msg.includes('0x00')
+  );
+}
+
 /** Devuelve el 409/400 de dominio equivalente, o null si el error no es una restricción conocida. */
 export function traducirErrorPrisma(error: unknown): DomainException | null {
   if (!esErrorPrisma(error)) return null;
@@ -57,6 +66,13 @@ export function traducirErrorPrisma(error: unknown): DomainException | null {
       HttpStatus.BAD_REQUEST,
       CODIGO_ERROR.VALIDACION,
       'El valor numérico excede el rango permitido',
+    );
+  }
+  if (esErrorByteNuloUtf8(error)) {
+    return new DomainException(
+      HttpStatus.BAD_REQUEST,
+      CODIGO_ERROR.VALIDACION,
+      'La solicitud contiene caracteres inválidos',
     );
   }
   const regla = REGLAS.find((candidata) => coincide(candidata, error));

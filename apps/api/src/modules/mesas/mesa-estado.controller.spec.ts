@@ -21,7 +21,7 @@ const ESPERA_ID = 'c1000000-0000-4000-8000-000000000003';
 const SESSION_ID = '550e8400-e29b-41d4-a716-446655440099';
 
 describe('MesaEstadoController', () => {
-  it('PATCH :mesaId/estado delega en el servicio con el mesaId de la ruta y el cuerpo validado', async () => {
+  it('HALL-08: PATCH :mesaId/estado delega en el servicio propagando mesaId, cuerpo y x-correlation-id', async () => {
     const respuesta = { mesaId: MESA_ID, estado: EstadoMesa.LIBRE };
     const servicio = {
       actualizarEstado: jest.fn().mockResolvedValue(respuesta),
@@ -31,10 +31,15 @@ describe('MesaEstadoController', () => {
     const resultado = await controlador.actualizarEstado(
       { mesaId: MESA_ID },
       { estado: EstadoMesa.LIBRE },
+      'corr-estado-001',
     );
 
     expect(resultado).toBe(respuesta);
-    expect(servicio.actualizarEstado).toHaveBeenCalledWith(MESA_ID, { estado: EstadoMesa.LIBRE });
+    expect(servicio.actualizarEstado).toHaveBeenCalledWith(
+      MESA_ID,
+      { estado: EstadoMesa.LIBRE },
+      'corr-estado-001',
+    );
   });
 
   it('POST :mesaId/ocupar delega en el servicio inyectando el meseroId verificado de request.user', async () => {

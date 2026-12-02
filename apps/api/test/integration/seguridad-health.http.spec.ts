@@ -3,13 +3,17 @@ import { Test } from '@nestjs/testing';
 import { EstadoMesa, type AsignacionDto, type MesaDto } from '@floor/shared';
 import { AppModule } from '../../src/app.module';
 import { configurarApp, PREFIJO_GLOBAL } from '../../src/app.setup';
-import { firmarJwtHs256, JWT_ISSUER } from '../../src/common/guards/identity.guard';
 import { CORRELATION_ID_HEADER } from '../../src/common/interceptors/correlation.interceptor';
 import { RabbitMqPublisher } from '../../src/events/rabbitmq.publisher';
 import { AsignacionesService } from '../../src/modules/mesas/asignaciones.service';
 import { MesaEstadoService } from '../../src/modules/mesas/mesa-estado.service';
 import { MesasService } from '../../src/modules/mesas/mesas.service';
 import { PrismaService } from '../../src/prisma/prisma.service';
+import {
+  cabecerasGatewayIntegracion,
+  configurarSecretosIntegracion,
+  firmarJwtIntegracion,
+} from './auth-test.helper';
 
 const MESA_ID = 'a1000000-0000-4000-8000-000000000001';
 const MESERO_ID = 'b1000000-0000-4000-8000-000000000001';
@@ -50,6 +54,7 @@ describe('BE-011 · Integración Seguridad, Correlación y Health Check', () => 
   };
 
   beforeAll(async () => {
+    configurarSecretosIntegracion();
     const modulo = await Test.createTestingModule({
       imports: [AppModule],
     })
@@ -119,11 +124,11 @@ describe('BE-011 · Integración Seguridad, Correlación y Health Check', () => 
 
   it('rechaza con 403 PASSWORD_CHANGE_REQUIRED cuando x-password-temporary es true o mustChangePassword es true', async () => {
     const resHeader = await fetch(`${baseUrl}/${PREFIJO_GLOBAL}/mesas`, {
-      headers: {
+      headers: cabecerasGatewayIntegracion({
         'x-user-id': MESERO_ID,
         'x-user-roles': 'MESERO',
         'x-password-temporary': 'true',
-      },
+      }),
     });
     expect(resHeader.status).toBe(403);
     await expect(resHeader.json()).resolves.toMatchObject({
@@ -131,10 +136,9 @@ describe('BE-011 · Integración Seguridad, Correlación y Health Check', () => 
       code: 'PASSWORD_CHANGE_REQUIRED',
     });
 
-    const tokenTemp = firmarJwtHs256({
+    const tokenTemp = firmarJwtIntegracion({
       sub: MESERO_ID,
       roles: ['MESERO'],
-      iss: JWT_ISSUER,
       mustChangePassword: true,
     });
     const resJwt = await fetch(`${baseUrl}/${PREFIJO_GLOBAL}/mesas`, {
@@ -153,11 +157,10 @@ describe('BE-011 · Integración Seguridad, Correlación y Health Check', () => 
     const sinAuth = await fetch(`${baseUrl}/${PREFIJO_GLOBAL}/mesas`);
     expect(sinAuth.status).toBe(401);
 
-    const tokenMesero = firmarJwtHs256({
+    const tokenMesero = firmarJwtIntegracion({
       sub: MESERO_ID,
       roles: ['MESERO'],
       permissions: ['orders:orders:view'],
-      iss: JWT_ISSUER,
     });
 
     const prohibido = await fetch(`${baseUrl}/${PREFIJO_GLOBAL}/mesas`, {

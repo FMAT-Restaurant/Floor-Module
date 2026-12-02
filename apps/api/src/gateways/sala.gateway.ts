@@ -13,11 +13,13 @@ import {
 import type { OutboxEvento } from '@prisma/client';
 import {
   EVENT_TOPICS,
+  PermisoSala,
   type EsperaMesaDisponiblePayload,
   type MesaEstadoActualizadoPayload,
   type ReservaProximaAlertaPayload,
 } from '@floor/shared';
 import type { Server, Socket } from 'socket.io';
+import { esAdminIdentidad } from '../common/auth/jwt-hs256.util';
 import { OutboxRelayService } from '../events/outbox-relay.service';
 import { extraerTokenHandshake, verificarTokenJwtHs256, type WsJwtPayload } from './ws-jwt.util';
 
@@ -40,6 +42,14 @@ export const SALA_WS_EVENTS = {
   RESERVA_PROXIMA_ALERTA: 'reserva.proxima_alerta',
   ESPERA_MESA_DISPONIBLE: 'espera.mesa_disponible',
 } as const;
+
+/**
+ * Permisos PBAC requeridos para cada sala temática según docs/permisos-auth-sala.md (HALL-05).
+ */
+const PERMISOS_POR_SALA: Readonly<Record<SalaTematica, readonly PermisoSala[]>> = {
+  [SALA_WS_ROOMS.PLANO]: [PermisoSala.TABLES_VIEW],
+  [SALA_WS_ROOMS.RECEPCION]: [PermisoSala.RESERVATIONS_VIEW, PermisoSala.WAITLIST_ENTRIES_VIEW],
+};
 
 export interface JoinSalaPayload {
   room?: string;
@@ -89,6 +99,26 @@ export function esSalaTematicaValida(valor: unknown): valor is SalaTematica {
   return (
     typeof valor === 'string' && (SALAS_TEMATICAS_PERMITIDAS as readonly string[]).includes(valor)
   );
+}
+
+/**
+ * HALL-05 / permisos-auth-sala.md: verifica si el usuario autenticado tiene permiso PBAC
+ * para suscribirse a una sala temática específica (`'plano'` o `'recepcion'`).
+ */
+export function puedeAccederASalaWs(usuario: WsJwtPayload, sala: SalaTematica): boolean {
+  if (esAdminIdentidad(usuario)) {
+    return true;
+  }
+  const permisosUsuario = Array.isArray(usuario.permissions) ? usuario.permissions : [];
+  return PERMISOS_POR_SALA[sala].some((permiso) => permisosUsuario.includes(permiso));
+}
+
+/**
+ * HALL-05: exige que el usuario pueda acceder al menos a una sala temática del módulo
+ * antes de permitir la conexión WebSocket (bloquea roles sin permisos `sala:*`, ej. ALMACENISTA).
+ */
+export function tieneAccesoWebSocketSala(usuario: WsJwtPayload): boolean {
+  return SALAS_TEMATICAS_PERMITIDAS.some((sala) => puedeAccederASalaWs(usuario, sala));
 }
 
 function extraerCandidatosSala(payload: unknown): unknown[] {
@@ -164,8 +194,9 @@ export function desempaquetarPayloadOutbox(rawPayload: unknown): Record<string, 
 }
 
 /**
- * BE-005 · Gateway WebSocket de Sala y Reservas bajo el namespace `/sala`
- * (RF-009, RNF-002, SPEC §6.2, ADR-004, ADR-007).
+ * BE-005 / HALL-05 · Gateway WebSocket de Sala y Reservas bajo el namespace `/sala`
+ * (RF-009, RNF-002, SPEC §6.2, permisos-auth-sala.md, ADR-004).
+ * Aplica PBAC estricto tanto en el handshake como en `joinRoom` y elimina cualquier fallback global.
  */
 @WebSocketGateway({
   namespace: SALA_WS_NAMESPACE,
@@ -201,7 +232,7 @@ export class SalaWebSocketGateway
   }
 
   /**
-   * Registra el middleware de autenticación JWT en el handshake de Socket.io.
+   * Registra el middleware de autenticación JWT y autorización PBAC en el handshake de Socket.io.
    */
   afterInit(server: Server): void {
     if (typeof server?.use === 'function') {
@@ -217,14 +248,26 @@ export class SalaWebSocketGateway
           next(new Error('UNAUTHORIZED: Token JWT inválido o inexistente'));
           return;
         }
+        if (!tieneAccesoWebSocketSala(payload)) {
+          this.logger.warn(
+            JSON.stringify({
+              msg: 'Conexión WebSocket rechazada en handshake: sin permisos PBAC en módulo Sala',
+              socketId: socket.id,
+              userId: payload.sub,
+              roles: payload.roles ?? [],
+            }),
+          );
+          next(new Error('FORBIDDEN: Sin permisos para acceder al canal en tiempo real de Sala'));
+          return;
+        }
         next();
       });
     }
   }
 
   /**
-   * Verifica la identidad del cliente en `handleConnection` como defensa en profundidad
-   * y desconecta inmediatamente si el token no existe o es inválido.
+   * Verifica la identidad y permisos PBAC en `handleConnection` como defensa en profundidad
+   * y desconecta inmediatamente si el cliente no está autenticado o no posee permisos `sala:*`.
    */
   handleConnection(client: Socket): boolean {
     const payload = this.asegurarAutenticacionSocket(client);
@@ -233,6 +276,17 @@ export class SalaWebSocketGateway
         JSON.stringify({
           msg: 'Cliente WebSocket desconectado en handleConnection: token JWT inválido o inexistente',
           socketId: client?.id,
+        }),
+      );
+      client?.disconnect?.(true);
+      return false;
+    }
+    if (!tieneAccesoWebSocketSala(payload)) {
+      this.logger.warn(
+        JSON.stringify({
+          msg: 'Cliente WebSocket desconectado en handleConnection: sin permisos PBAC en Sala',
+          socketId: client?.id,
+          userId: payload.sub,
         }),
       );
       client?.disconnect?.(true);
@@ -262,7 +316,8 @@ export class SalaWebSocketGateway
   }
 
   /**
-   * Permite a los clientes autenticados unirse a salas temáticas (`'plano'` o `'recepcion'`).
+   * Permite a los clientes autenticados unirse exclusivamente a las salas temáticas
+   * (`'plano'` o `'recepcion'`) para las cuales cuentan con permiso PBAC explícito.
    */
   @SubscribeMessage('joinRoom')
   async handleJoinRoom(
@@ -276,6 +331,21 @@ export class SalaWebSocketGateway
     }
 
     const salas = resolverSalasSolicitadas(payload);
+    const salasDenegadas = salas.filter((sala) => !puedeAccederASalaWs(usuario, sala));
+    if (salasDenegadas.length > 0) {
+      this.logger.warn(
+        JSON.stringify({
+          msg: 'Suscripción a sala WebSocket denegada por PBAC',
+          socketId: client?.id,
+          userId: usuario.sub,
+          salasDenegadas,
+        }),
+      );
+      throw new WsException(
+        `FORBIDDEN: Sin permisos suficientes para unirse a: ${salasDenegadas.join(', ')}`,
+      );
+    }
+
     await Promise.all(salas.map((sala) => Promise.resolve(client.join(sala))));
 
     return {
@@ -297,7 +367,7 @@ export class SalaWebSocketGateway
   }
 
   /**
-   * Emite el evento `mesa.estado_actualizado` a las salas correspondientes (por defecto `'plano'`).
+   * Emite el evento `mesa.estado_actualizado` exclusivamente a las salas autorizadas (`'plano'`).
    */
   emitirMesaEstadoActualizado(
     payload: MesaEstadoActualizadoPayload,
@@ -309,14 +379,10 @@ export class SalaWebSocketGateway
 
     const destino = Array.isArray(salas) ? [...salas] : (salas as SalaTematica);
     this.server.to(destino).emit(SALA_WS_EVENTS.MESA_ESTADO_ACTUALIZADO, payload);
-
-    if (this.debeEmitirFallbackGlobal(destino)) {
-      this.server.emit(SALA_WS_EVENTS.MESA_ESTADO_ACTUALIZADO, payload);
-    }
   }
 
   /**
-   * Emite el evento `reserva.proxima_alerta` a la sala de recepción (`'recepcion'`).
+   * Emite el evento `reserva.proxima_alerta` exclusivamente a la sala autorizada (`'recepcion'`).
    */
   emitirReservaProximaAlerta(
     payload: ReservaProximaAlertaPayload,
@@ -328,14 +394,10 @@ export class SalaWebSocketGateway
 
     const destino = Array.isArray(salas) ? [...salas] : (salas as SalaTematica);
     this.server.to(destino).emit(SALA_WS_EVENTS.RESERVA_PROXIMA_ALERTA, payload);
-
-    if (this.debeEmitirFallbackGlobal(destino)) {
-      this.server.emit(SALA_WS_EVENTS.RESERVA_PROXIMA_ALERTA, payload);
-    }
   }
 
   /**
-   * Emite el evento `espera.mesa_disponible` a la sala de recepción (`'recepcion'`).
+   * Emite el evento `espera.mesa_disponible` exclusivamente a la sala autorizada (`'recepcion'`).
    */
   emitirEsperaMesaDisponible(
     payload: EsperaMesaDisponiblePayload,
@@ -347,16 +409,10 @@ export class SalaWebSocketGateway
 
     const destino = Array.isArray(salas) ? [...salas] : (salas as SalaTematica);
     this.server.to(destino).emit(SALA_WS_EVENTS.ESPERA_MESA_DISPONIBLE, payload);
-
-    if (this.debeEmitirFallbackGlobal(destino)) {
-      this.server.emit(SALA_WS_EVENTS.ESPERA_MESA_DISPONIBLE, payload);
-    }
   }
 
   /**
    * Procesa un evento publicado por `OutboxRelayService` y lo difunde por WebSocket.
-   * Si el payload viene envuelto accidentalmente en un `EventEnvelope` (`{ eventId, eventType, payload | data }`),
-   * extrae el payload de dominio plano antes de emitir conforme a SPEC.md §6.2 (BLOQ-04).
    */
   procesarEventoOutbox(evento: Pick<OutboxEvento, 'routingKey' | 'payload'>): void {
     const payloadPlano = desempaquetarPayloadOutbox(evento?.payload);
@@ -398,23 +454,5 @@ export class SalaWebSocketGateway
     }
 
     return payload;
-  }
-
-  /**
-   * Cuando ningún cliente se ha unido explícitamente a una sala temática (`plano` o `recepcion`),
-   * permite que clientes suscritos sólo al namespace `/sala` (como `SalaSocketProvider`)
-   * reciban la difusión sin romper el aislamiento cuando las salas temáticas están en uso.
-   */
-  private debeEmitirFallbackGlobal(
-    salasDestino: SalaTematica | readonly SalaTematica[] = SALAS_TEMATICAS_PERMITIDAS,
-  ): boolean {
-    const rooms = (this.server as { adapter?: { rooms?: Map<string, Set<string>> } })?.adapter
-      ?.rooms;
-    if (!(rooms instanceof Map)) {
-      return false;
-    }
-
-    const listaSalas = Array.isArray(salasDestino) ? salasDestino : [salasDestino as SalaTematica];
-    return !listaSalas.some((sala) => (rooms.get(sala)?.size ?? 0) > 0);
   }
 }

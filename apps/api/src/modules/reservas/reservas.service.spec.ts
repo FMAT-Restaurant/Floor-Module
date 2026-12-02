@@ -408,17 +408,36 @@ describe('ReservasService (BE-007)', () => {
     });
   });
 
-  describe('POST · marcarComoNoShow (BE-008, RF-017b, RN-11, SPEC §5.4)', () => {
-    it('marca una reserva Confirmada como No-show y devuelve ReservaDto (200)', async () => {
+  describe('POST · marcarComoNoShow (BE-008, HALL-14, RF-017b, RN-11, SPEC §5.4)', () => {
+    it('marca una reserva Confirmada como No-show cuando ya expiró la tolerancia de 15 min y devuelve ReservaDto (200)', async () => {
+      const servicioVencida = new ReservasService(repositorio, {
+        ahora: () => new Date('2030-01-15T19:16:00.000Z'),
+      });
       repositorio.buscarPorId.mockResolvedValue(reservaMock());
       repositorio.actualizarEstado.mockResolvedValue(
         reservaMock({ estado: EstadoReserva.NO_SHOW }),
       );
 
-      const resultado = await servicio.marcarComoNoShow(RESERVA_ID);
+      const resultado = await servicioVencida.marcarComoNoShow(RESERVA_ID);
 
       expect(resultado.estado).toBe(EstadoReserva.NO_SHOW);
       expect(repositorio.actualizarEstado).toHaveBeenCalledWith(RESERVA_ID, EstadoReserva.NO_SHOW);
+    });
+
+    it('HALL-14: rechaza con 409 TRANSICION_INVALIDA si aún no expira la tolerancia de llegada tras horaInicio', async () => {
+      const servicioTemprano = new ReservasService(repositorio, {
+        ahora: () => new Date('2030-01-15T19:10:00.000Z'),
+      });
+      repositorio.buscarPorId.mockResolvedValue(reservaMock());
+
+      const error = await capturar(servicioTemprano.marcarComoNoShow(RESERVA_ID));
+
+      expect(error.getStatus()).toBe(409);
+      expect(error.getResponse()).toMatchObject({
+        code: CODIGO_ERROR.TRANSICION_INVALIDA,
+        details: { reservaId: RESERVA_ID, toleranciaMinutos: 15 },
+      });
+      expect(repositorio.actualizarEstado).not.toHaveBeenCalled();
     });
 
     it('responde 404 RESERVA_NO_ENCONTRADA si la reserva no existe', async () => {
@@ -451,6 +470,38 @@ describe('ReservasService (BE-007)', () => {
   });
 
   describe('BE-008 · procesarAlertasProximas (RF-016, RN-08, RN-20, SPEC §6.1)', () => {
+    it('HALL-17e: emite timestamp en UTC real al usar Reloj en America/Merida (sin desplazamiento de -6h)', async () => {
+      const enqueueEvent = jest.fn().mockResolvedValue({ id: 'evt-utc' });
+      const outboxMock = { enqueueEvent } as unknown as OutboxService;
+      const relojReal = new Reloj();
+      // 00:40 UTC del 16/01 equivale a 18:40 del 15/01 en America/Merida (UTC-6)
+      jest.spyOn(relojReal, 'ahora').mockReturnValue(new Date('2030-01-16T00:40:00.000Z'));
+
+      const servicioUtc = new ReservasService(repositorio, relojReal, outboxMock);
+      repositorio.listarParaAlertas.mockResolvedValue([
+        reservaMock({
+          fecha: '2030-01-15',
+          horaInicio: '19:00',
+          horaFin: '20:30',
+          alertaEmitida: false,
+        }),
+      ]);
+      repositorio.marcarAlertaEmitida.mockResolvedValue(true);
+
+      const emitidas = await servicioUtc.procesarAlertasProximas();
+      expect(emitidas).toBe(1);
+      expect(enqueueEvent).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          routingKey: EVENT_TOPICS.RESERVA_PROXIMA_ALERTA,
+          payload: expect.objectContaining({
+            minutosRestantes: 20,
+            timestamp: '2030-01-16T00:40:00.000Z',
+          }),
+        }),
+      );
+    });
+
     it('detecta reservas en ventana de 30 minutos con alertaEmitida = false, marca alertaEmitida = true y encola ReservaProximaAlertaPayload en Outbox', async () => {
       const enqueueEvent = jest.fn().mockResolvedValue({ id: 'evt-1' });
       const outboxMock = { enqueueEvent } as unknown as OutboxService;

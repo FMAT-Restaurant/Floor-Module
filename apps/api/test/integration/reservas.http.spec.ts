@@ -6,6 +6,7 @@ import { AppModule } from '../../src/app.module';
 import { configurarApp } from '../../src/app.setup';
 import { Reloj } from '../../src/common/reloj/reloj';
 import { ReservasCron } from '../../src/modules/reservas/reservas.cron';
+import { cabecerasGatewayIntegracion, configurarSecretosIntegracion } from './auth-test.helper';
 
 /**
  * BE-007 · BE-008 · Pruebas de integración HTTP y proceso programado de /api/v1/floor/reservas
@@ -39,14 +40,14 @@ async function peticion<T = Json>(
 ): Promise<Respuesta<T>> {
   const respuesta = await fetch(`${baseUrl}${ruta}`, {
     method: metodo,
-    headers: {
+    headers: cabecerasGatewayIntegracion({
       'content-type': 'application/json',
       'x-user-id': HOST_USER_ID,
       'x-user-roles': 'HOST',
       'x-user-permissions':
         'sala:reservations:view,sala:reservations:create,sala:reservations:update,sala:reservations:cancel,sala:reservations:mark_no_show',
       ...headersExtra,
-    },
+    }),
     body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
   });
   const texto = await respuesta.text();
@@ -59,6 +60,7 @@ function crearMesaDb(datos: Partial<Prisma.MesaUncheckedCreateInput> & { numeroM
 
 describe('API /api/v1/floor/reservas (BE-007 · BE-008)', () => {
   beforeAll(async () => {
+    configurarSecretosIntegracion();
     delete process.env.GLOBAL_PREFIX;
     const modulo = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(Reloj)
@@ -557,6 +559,17 @@ describe('API /api/v1/floor/reservas (BE-007 · BE-008)', () => {
       expect(intentoMesero.status).toBe(403);
       expect(intentoMesero.cuerpo).toMatchObject({ code: 'NO_AUTORIZADO' });
 
+      // HALL-14 (RN-11): antes de cumplirse la tolerancia (15 min tras 19:00 local) retorna 409
+      const demasiadoPronto = await peticion(
+        'POST',
+        `${RUTA}/${creada.reservaId as string}/no-show`,
+      );
+      expect(demasiadoPronto.status).toBe(409);
+      expect(demasiadoPronto.cuerpo).toMatchObject({ code: 'TRANSICION_INVALIDA' });
+
+      // Avanzamos el reloj más allá de 19:15 local (2030-01-16T01:20:00.000Z) para marcar No-show
+      ahoraIsoActual = '2030-01-16T01:20:00.000Z';
+
       // HOST marca No-show exitosamente (200 OK)
       const marcadaNoShow = await peticion('POST', `${RUTA}/${creada.reservaId as string}/no-show`);
       expect(marcadaNoShow.status).toBe(200);
@@ -578,6 +591,9 @@ describe('API /api/v1/floor/reservas (BE-007 · BE-008)', () => {
       const noExiste = await peticion('POST', `${RUTA}/${RESERVA_INEXISTENTE}/no-show`);
       expect(noExiste.status).toBe(404);
       expect(noExiste.cuerpo).toMatchObject({ code: 'RESERVA_NO_ENCONTRADA' });
+
+      // Restablecemos el reloj antes de las 19:00 para comprobar que la franja liberada acepta nueva reserva
+      ahoraIsoActual = '2030-01-15T12:00:00.000Z';
 
       // La franja horaria [19:00, 20:30) quedó liberada y permite una nueva reserva Confirmada
       const nuevaEnMismaFranja = await peticion('POST', RUTA, {

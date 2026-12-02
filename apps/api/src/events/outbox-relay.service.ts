@@ -48,6 +48,7 @@ export class OutboxRelayService implements OnModuleInit, OnModuleDestroy {
   private isProcessing = false;
   private timer: NodeJS.Timeout | null = null;
   private readonly listeners = new Set<OutboxPublishedListener>();
+  private readonly eventosNotificadosLocalmente = new Set<string>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -191,7 +192,13 @@ export class OutboxRelayService implements OnModuleInit, OnModuleDestroy {
         data: { publicadoEn },
       });
 
-      await this.notificarListeners(actualizado);
+      // HALL-17f: evitar doble emisión WS si ya se notificó localmente en el primer intento fallido
+      const yaNotificadoLocalmente =
+        evento.intentos > 0 || this.eventosNotificadosLocalmente.has(evento.id);
+      this.eventosNotificadosLocalmente.delete(evento.id);
+      if (!yaNotificadoLocalmente) {
+        await this.notificarListeners(actualizado);
+      }
       return true;
     } catch (error) {
       const mensaje = error instanceof Error ? error.message : String(error);
@@ -206,7 +213,8 @@ export class OutboxRelayService implements OnModuleInit, OnModuleDestroy {
         }),
       );
 
-      if (evento.intentos === 0) {
+      if (evento.intentos === 0 && !this.eventosNotificadosLocalmente.has(evento.id)) {
+        this.eventosNotificadosLocalmente.add(evento.id);
         await this.notificarListeners(evento);
       }
 

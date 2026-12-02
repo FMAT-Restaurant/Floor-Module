@@ -145,6 +145,25 @@ describe('MesaEstadoService · cambio manual de estado (SPEC §5.2)', () => {
       await conEspera.actualizarEstado(MESA_ID, { estado: LIBRE });
       expect(notificarSiguienteCompatible).toHaveBeenCalledWith(MESA_ID, 6);
     });
+
+    it('HALL-09: si falla la notificación post-commit a lista de espera, no revierte ni responde 500', async () => {
+      repositorio.buscarPorId.mockResolvedValue(
+        mesa({ estadoFisico: LIMPIEZA_PENDIENTE, capacidad: 4, ocupadaDesde: null }),
+      );
+      repositorio.transicionarEstado.mockResolvedValue(true);
+
+      const notificarSiguienteCompatible = jest
+        .fn()
+        .mockRejectedValue(new Error('Fallo transitorio en EsperaService'));
+      const conEspera = new MesaEstadoService(repositorio, undefined, undefined, 30, {
+        notificarSiguienteCompatible,
+      } as unknown as ConstructorParameters<typeof MesaEstadoService>[4]);
+
+      const resultado = await conEspera.actualizarEstado(MESA_ID, { estado: LIBRE }, 'corr-espera');
+
+      expect(resultado).toEqual({ mesaId: MESA_ID, estado: 'Libre' });
+      expect(notificarSiguienteCompatible).toHaveBeenCalledWith(MESA_ID, 4);
+    });
   });
 
   describe('RN-07 · transiciones rechazadas → 409 TRANSICION_INVALIDA', () => {
