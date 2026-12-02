@@ -80,6 +80,7 @@ export class MesasService {
       ),
       ocupadaDesde: mesa.ocupadaDesde ? mesa.ocupadaDesde.toISOString() : null,
       meseroId: mesa.meseroId,
+      ventanaReservaProximaMinutos: this.ventanaMinutos,
     }));
   }
 

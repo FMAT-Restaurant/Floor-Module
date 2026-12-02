@@ -3,8 +3,12 @@ import { Test } from '@nestjs/testing';
 import { EstadoMesa, Prisma, PrismaClient } from '@prisma/client';
 import { AppModule } from '../../src/app.module';
 import { configurarApp, PREFIJO_GLOBAL } from '../../src/app.setup';
-import { firmarJwtHs256, JWT_ISSUER } from '../../src/common/guards/identity.guard';
 import { Reloj } from '../../src/common/reloj/reloj';
+import {
+  cabecerasGatewayIntegracion,
+  configurarSecretosIntegracion,
+  firmarJwtIntegracion,
+} from './auth-test.helper';
 
 /**
  * BE-001 · Pruebas HTTP de /sala/mesas contra PostgreSQL real (RF-001–RF-004, RF-023,
@@ -33,12 +37,12 @@ async function peticion<T = Json>(
 ): Promise<Respuesta<T>> {
   const respuesta = await fetch(`${baseUrl}${ruta}`, {
     method: metodo,
-    headers: {
+    headers: cabecerasGatewayIntegracion({
       'content-type': 'application/json',
       'x-user-id': 'e1000000-0000-4000-8000-000000000001',
       'x-staff-id': 'ADMIN',
       'x-user-roles': 'ADMINISTRADOR',
-    },
+    }),
     body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
   });
   const texto = await respuesta.text();
@@ -69,6 +73,7 @@ async function insertarReserva(
 
 describe('API /sala/mesas (BE-001)', () => {
   beforeAll(async () => {
+    configurarSecretosIntegracion();
     delete process.env.RESERVA_PROXIMA_VENTANA_MINUTOS;
     const modulo = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(Reloj)
@@ -498,12 +503,11 @@ describe('API /sala/mesas (BE-001)', () => {
       });
       await insertarReserva(propiaLibreConReserva.id, 10);
 
-      const tokenMesero = firmarJwtHs256({
+      const tokenMesero = firmarJwtIntegracion({
         sub: MESERO_ID,
         staffId: 'M000104',
         roles: ['MESERO'],
         permissions: ['sala:tables:view'],
-        iss: JWT_ISSUER,
       });
 
       const res = await fetch(`${baseUrl}${RUTA}/mias`, {

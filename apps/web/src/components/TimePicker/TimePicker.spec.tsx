@@ -102,4 +102,12 @@ describe('TimePicker', () => {
     expect(handleChange).toHaveBeenCalledWith('14:30');
     expect(screen.queryByTestId('timepicker-popover-test-time')).not.toBeInTheDocument();
   });
+
+  it('UX H-02: el botón de abrir selector de hora cumple el área táctil mínima de 40×40px (h-control w-10)', () => {
+    render(<TimePicker id="test-time" label="Hora de inicio" value="19:00" onChange={vi.fn()} />);
+
+    const trigger = screen.getByRole('button', { name: 'Abrir selector de hora' });
+    expect(trigger.className).toContain('h-control');
+    expect(trigger.className).toContain('w-10');
+  });
 });

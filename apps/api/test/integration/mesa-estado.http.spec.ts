@@ -4,6 +4,7 @@ import { EstadoEspera, EstadoMesa, EstadoReserva, Prisma, PrismaClient } from '@
 import { AppModule } from '../../src/app.module';
 import { configurarApp, PREFIJO_GLOBAL } from '../../src/app.setup';
 import { Reloj } from '../../src/common/reloj/reloj';
+import { cabecerasGatewayIntegracion, configurarSecretosIntegracion } from './auth-test.helper';
 
 /**
  * BE-002 & BE-006 · PATCH /mesas/{mesaId}/estado y POST /mesas/{mesaId}/ocupar contra PostgreSQL real
@@ -35,14 +36,14 @@ async function peticion<T = Json>(
 ): Promise<Respuesta<T>> {
   const respuesta = await fetch(`${baseUrl}${ruta}`, {
     method: metodo,
-    headers: {
+    headers: cabecerasGatewayIntegracion({
       'content-type': 'application/json',
       'x-user-id': MESERO_AUTENTICADO,
       'x-staff-id': 'HOST-01',
       'x-user-roles': 'HOST',
       'x-user-permissions': 'sala:tables:view,sala:tables:occupy,sala:tables:update_status',
       ...cabecerasExtra,
-    },
+    }),
     body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
   });
   const texto = await respuesta.text();
@@ -73,6 +74,7 @@ function crearMesaOcupadaDb() {
 
 describe('PATCH /mesas/{mesaId}/estado y POST /mesas/{mesaId}/ocupar (BE-002 / BE-006)', () => {
   beforeAll(async () => {
+    configurarSecretosIntegracion();
     const modulo = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(Reloj)
       .useValue({ ahora: () => AHORA_FIJO })

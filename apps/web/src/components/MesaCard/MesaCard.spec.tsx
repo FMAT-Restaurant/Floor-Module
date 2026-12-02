@@ -207,4 +207,11 @@ describe('MesaCard Component', () => {
       expect(formatUnionTexto([5, 2, 8])).toBe('Unidos: 2, 5 y 8');
     });
   });
+
+  it('UX H-04: mantiene capacidad y zona con flex-wrap y whitespace-nowrap para evitar quiebres en tablet', () => {
+    render(<MesaCard mesa={mockBaseMesa} />);
+    const capacidadTexto = screen.getByText('4 personas');
+    expect(capacidadTexto.parentElement?.className).toContain('whitespace-nowrap');
+    expect(capacidadTexto.parentElement?.parentElement?.className).toContain('flex-wrap');
+  });
 });

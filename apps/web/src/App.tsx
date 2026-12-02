@@ -2,7 +2,7 @@ import './index.css';
 import { useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { QueryClientContext, QueryClientProvider } from '@tanstack/react-query';
 import { ShieldAlert } from 'lucide-react';
-import { setFederatedToken } from './api/client';
+import { resolveDevFallbackToken, setFederatedToken } from './api/client';
 import { queryClient } from './api/queryClient';
 import {
   AUTH_SESSION_STORAGE_KEY,
@@ -41,11 +41,14 @@ const TAB_ITEMS: readonly TabItem[] = [
 ];
 
 function getDevEnvToken(): string | null {
-  if (import.meta.env.MODE === 'test') {
+  if (!import.meta.env.DEV) {
     return null;
   }
-  const token = import.meta.env.VITE_DEV_AUTH_TOKEN;
-  return typeof token === 'string' && token.trim() ? token.trim() : null;
+  return resolveDevFallbackToken({
+    DEV: import.meta.env.DEV,
+    MODE: import.meta.env.MODE,
+    VITE_DEV_AUTH_TOKEN: import.meta.env.VITE_DEV_AUTH_TOKEN,
+  });
 }
 
 function TokenSync({ token }: { readonly token: string | null | undefined }) {
@@ -143,7 +146,7 @@ function SalaContent({
               <nav
                 role="tablist"
                 aria-label="Vistas de sala"
-                className="flex gap-6 border-b border-border mb-6 overflow-x-auto"
+                className="flex flex-wrap sm:flex-nowrap gap-x-4 gap-y-1 sm:gap-6 border-b border-border mb-6 sm:overflow-x-auto"
               >
                 {visibleTabs.map((item, index) => (
                   <button

@@ -15,7 +15,7 @@ export const permissionSchema = z
   );
 
 export const gatewayAuthHeadersSchema = z.object({
-  'x-user-id': z.string().uuid({ message: 'x-user-id debe ser un UUID v4 válido' }),
+  'x-user-id': z.uuid({ message: 'x-user-id debe ser un UUID v4 válido' }),
   'x-staff-id': z
     .string()
     .regex(

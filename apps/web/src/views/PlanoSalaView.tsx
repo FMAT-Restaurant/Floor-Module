@@ -36,6 +36,117 @@ interface MetricaItem {
   readonly dotClass?: string;
 }
 
+function construirMetricasConfig(mesas: readonly MesaEnVivoDto[]): MetricaItem[] {
+  const total = mesas.length;
+  const libres = mesas.filter(
+    (m) => m.estadoFisico === EstadoMesa.LIBRE && !m.tieneReservaProxima,
+  ).length;
+  const ocupadas = mesas.filter((m) => m.estadoFisico === EstadoMesa.OCUPADA).length;
+  const limpieza = mesas.filter((m) => m.estadoFisico === EstadoMesa.LIMPIEZA_PENDIENTE).length;
+  const conReserva = mesas.filter((m) => m.tieneReservaProxima).length;
+
+  return [
+    {
+      key: 'total',
+      label: 'Total:',
+      valor: total,
+      badgeClass: 'bg-canvas border-border text-ink font-semibold',
+    },
+    {
+      key: 'disponibles',
+      label: 'Disponibles:',
+      valor: libres,
+      badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200 font-medium',
+      dotClass: 'bg-emerald-500',
+    },
+    {
+      key: 'ocupadas',
+      label: 'Ocupadas:',
+      valor: ocupadas,
+      badgeClass: 'bg-amber-50 text-amber-800 border-amber-200 font-medium',
+      dotClass: 'bg-amber-500',
+    },
+    {
+      key: 'limpieza',
+      label: 'Limpieza pendiente:',
+      valor: limpieza,
+      badgeClass: 'bg-amber-50 text-amber-700 border-amber-200 font-medium',
+      dotClass: 'bg-amber-400',
+    },
+    {
+      key: 'reserva',
+      label: 'Reserva próxima:',
+      valor: conReserva,
+      badgeClass: 'bg-blue-50 text-blue-800 border-blue-200 font-medium',
+      dotClass: 'bg-blue-500',
+    },
+  ];
+}
+
+function PlanoSkeletons(): React.JSX.Element {
+  return (
+    <div
+      data-testid="mesas-loading-skeletons"
+      aria-busy="true"
+      aria-label="Cargando plano de sala"
+      className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4"
+    >
+      {Array.from({ length: 8 }).map((_, idx) => (
+        <div
+          key={idx}
+          data-testid="mesa-skeleton"
+          className="animate-pulse bg-gray-200 rounded-card h-44 p-4 flex flex-col justify-between"
+        >
+          <div className="space-y-3">
+            <div className="flex justify-between items-center">
+              <div className="h-5 w-20 bg-gray-300 rounded-full" />
+              <div className="h-4 w-12 bg-gray-300 rounded" />
+            </div>
+            <div className="h-6 w-24 bg-gray-300 rounded" />
+            <div className="h-4 w-32 bg-gray-300 rounded" />
+          </div>
+          <div className="h-10 bg-gray-300 rounded-control w-full" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function PlanoErrorBanner({
+  error,
+  onRetry,
+}: {
+  readonly error: unknown;
+  readonly onRetry: () => void;
+}): React.JSX.Element {
+  return (
+    <div
+      role="alert"
+      className="bg-red-50 border border-red-200 text-red-800 p-6 rounded-card text-center space-y-3"
+    >
+      <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-red-100 text-red-600 mb-1">
+        <AlertCircle className="w-6 h-6" aria-hidden="true" />
+      </div>
+      <h3 className="text-base font-bold text-red-900">Error al cargar las mesas del plano</h3>
+      <p className="text-sm text-red-700 max-w-md mx-auto">
+        {error instanceof Error
+          ? error.message
+          : 'No se pudo obtener el estado en vivo de las mesas.'}
+      </p>
+      <div className="pt-2">
+        <button
+          type="button"
+          onClick={onRetry}
+          className="h-control px-4 bg-primary hover:bg-primary-hover text-white text-sm font-medium rounded-control transition-colors inline-flex items-center gap-2 focus:outline-none focus:ring-2 focus:ring-primary/20"
+        >
+          <RotateCcw className="w-4 h-4" aria-hidden="true" />
+          Reintentar
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function PlanoSalaView({
   onSelectMesa,
   onAccionMesa,
@@ -98,57 +209,7 @@ export function PlanoSalaView({
     return 'No se pudo cargar la lista de meseros desde Auth.';
   }, [shouldFetchMeseros, meserosQuery.isError, meserosQuery.error]);
 
-  const metricas = useMemo(() => {
-    const total = mesas.length;
-    const libres = mesas.filter(
-      (m) => m.estadoFisico === EstadoMesa.LIBRE && !m.tieneReservaProxima,
-    ).length;
-    const ocupadas = mesas.filter((m) => m.estadoFisico === EstadoMesa.OCUPADA).length;
-    const limpieza = mesas.filter((m) => m.estadoFisico === EstadoMesa.LIMPIEZA_PENDIENTE).length;
-    const conReserva = mesas.filter((m) => m.tieneReservaProxima).length;
-
-    return { total, libres, ocupadas, limpieza, conReserva };
-  }, [mesas]);
-
-  const metricasConfig = useMemo<MetricaItem[]>(
-    () => [
-      {
-        key: 'total',
-        label: 'Total:',
-        valor: metricas.total,
-        badgeClass: 'bg-canvas border-border text-ink font-semibold',
-      },
-      {
-        key: 'disponibles',
-        label: 'Disponibles:',
-        valor: metricas.libres,
-        badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200 font-medium',
-        dotClass: 'bg-emerald-500',
-      },
-      {
-        key: 'ocupadas',
-        label: 'Ocupadas:',
-        valor: metricas.ocupadas,
-        badgeClass: 'bg-amber-50 text-amber-800 border-amber-200 font-medium',
-        dotClass: 'bg-amber-500',
-      },
-      {
-        key: 'limpieza',
-        label: 'Limpieza pendiente:',
-        valor: metricas.limpieza,
-        badgeClass: 'bg-amber-50 text-amber-700 border-amber-200 font-medium',
-        dotClass: 'bg-amber-400',
-      },
-      {
-        key: 'reserva',
-        label: 'Reserva próxima:',
-        valor: metricas.conReserva,
-        badgeClass: 'bg-blue-50 text-blue-800 border-blue-200 font-medium',
-        dotClass: 'bg-blue-500',
-      },
-    ],
-    [metricas],
-  );
+  const metricasConfig = useMemo<MetricaItem[]>(() => construirMetricasConfig(mesas), [mesas]);
 
   const zonas = useMemo(() => {
     const uniqueZonas = new Set<string>();
@@ -318,7 +379,7 @@ export function PlanoSalaView({
               aria-selected={isActive}
               onClick={() => setSelectedZona(zona)}
               className={cn(
-                'pb-3 pt-1 text-sm transition-colors whitespace-nowrap border-b-2 font-medium',
+                'min-h-control px-1 inline-flex items-center text-sm transition-colors whitespace-nowrap border-b-2 font-medium focus-visible:ring-2 focus-visible:ring-primary',
                 isActive
                   ? 'text-primary border-primary font-semibold'
                   : 'text-muted hover:text-ink border-transparent',
@@ -331,60 +392,10 @@ export function PlanoSalaView({
       </nav>
 
       {/* Estado Asíncrono: Carga con skeletons animados */}
-      {isLoading && (
-        <div
-          data-testid="mesas-loading-skeletons"
-          aria-busy="true"
-          aria-label="Cargando plano de sala"
-          className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4"
-        >
-          {Array.from({ length: 8 }).map((_, idx) => (
-            <div
-              key={idx}
-              data-testid="mesa-skeleton"
-              className="animate-pulse bg-gray-200 rounded-card h-44 p-4 flex flex-col justify-between"
-            >
-              <div className="space-y-3">
-                <div className="flex justify-between items-center">
-                  <div className="h-5 w-20 bg-gray-300 rounded-full" />
-                  <div className="h-4 w-12 bg-gray-300 rounded" />
-                </div>
-                <div className="h-6 w-24 bg-gray-300 rounded" />
-                <div className="h-4 w-32 bg-gray-300 rounded" />
-              </div>
-              <div className="h-10 bg-gray-300 rounded-control w-full" />
-            </div>
-          ))}
-        </div>
-      )}
+      {isLoading && <PlanoSkeletons />}
 
       {/* Estado Asíncrono: Error con botón de reintento */}
-      {isError && (
-        <div
-          role="alert"
-          className="bg-red-50 border border-red-200 text-red-800 p-6 rounded-card text-center space-y-3"
-        >
-          <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-red-100 text-red-600 mb-1">
-            <AlertCircle className="w-6 h-6" aria-hidden="true" />
-          </div>
-          <h3 className="text-base font-bold text-red-900">Error al cargar las mesas del plano</h3>
-          <p className="text-sm text-red-700 max-w-md mx-auto">
-            {error instanceof Error
-              ? error.message
-              : 'No se pudo obtener el estado en vivo de las mesas.'}
-          </p>
-          <div className="pt-2">
-            <button
-              type="button"
-              onClick={() => refetch()}
-              className="h-control px-4 bg-primary hover:bg-primary-hover text-white text-sm font-medium rounded-control transition-colors inline-flex items-center gap-2 focus:outline-none focus:ring-2 focus:ring-primary/20"
-            >
-              <RotateCcw className="w-4 h-4" aria-hidden="true" />
-              Reintentar
-            </button>
-          </div>
-        </div>
-      )}
+      {isError && <PlanoErrorBanner error={error} onRetry={() => void refetch()} />}
 
       {/* Estado Asíncrono: Vacío */}
       {!isLoading && !isError && mesasFiltradas.length === 0 && (
@@ -401,9 +412,9 @@ export function PlanoSalaView({
         </div>
       )}
 
-      {/* Cuadrícula de mesas poblada */}
+      {/* Cuadrícula de mesas poblada (Guía Visual §5: 1 col móvil, 2 col tablet, 3–4 col desktop) */}
       {!isLoading && !isError && mesasFiltradas.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
           {mesasFiltradas.map((mesa) => {
             const mesasUnidas = mesa.unionId ? unionesMap.get(mesa.unionId) : undefined;
             const seleccionadaParaUnir = mesasSeleccionadas.some((m) => m.mesaId === mesa.mesaId);
@@ -497,7 +508,7 @@ export function PlanoSalaView({
             type="button"
             aria-label="Cerrar notificación"
             onClick={() => setToastExito(null)}
-            className="text-emerald-700 hover:text-emerald-900 ml-2 focus:outline-none"
+            className="h-control w-10 rounded-control inline-flex items-center justify-center text-emerald-700 hover:bg-emerald-100 hover:text-emerald-900 ml-1 focus-visible:ring-2 focus-visible:ring-primary"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>

@@ -15,7 +15,7 @@ Satisface: RNF-007, RNF-008, RNF-009, RNF-011
 - **Base path:** `/api/v1/floor` (enrutado por Kong / API Gateway de la organización; con fallback de desarrollo `/sala` configurable mediante `GLOBAL_PREFIX`). Puerto por defecto: `8085` (con fallback a `3001` si no está en producción y no se define `PORT`).
 - **Formato:** JSON UTF-8. Campos en la API y eventos en `camelCase`; columnas de BD en `snake_case`.
 - **Fechas:** ISO-8601. Instantes en UTC con offset (`2026-10-07T20:30:00Z`); `fecha` como `YYYY-MM-DD`, `hora` como `HH:mm` en la zona horaria del restaurante.
-- **Identidad:** El API Gateway (Kong) valida la firma (`HS256`, `iss: "urn:fmat:restaurant:auth"`) y expiración del JWT, propagando la identidad mediante cabeceras HTTP sanitizadas (modelo Anti-Spoofing, `REQ-AUTH-019`). En desarrollo local independiente sin Gateway, Sala valida directamente el JWT mediante Guard con `HS256` y clave `JWT_SECRET=fmat-restaurant-auth-secret-key-2026`:
+- **Identidad:** El API Gateway (Kong) valida la firma (`HS256`, `iss: "urn:fmat:restaurant:auth"`) y expiración del JWT, aplicando sanitización anti-spoofing (`REQ-AUTH-019`) y reenviando `Authorization: Bearer <jwt>`. Como defensa en profundidad, Sala valida siempre la firma `HS256`, emisor `urn:fmat:restaurant:auth` y claim `exp` obligatorio mediante la variable de entorno obligatoria `JWT_SECRET` (fail-fast al arrancar si falta, sin secreto por defecto), y solo acepta cabeceras `X-User-*` cuando el Gateway presenta un secreto compartido válido (`X-Gateway-Secret` = `GATEWAY_SHARED_SECRET`):
   - `X-User-Id`: UUID v4 del usuario (claim canónico `sub`).
   - `X-Staff-Id`: Código de nómina del usuario (claim `staffId`, ej: `"M000104"` o `"ADMIN"`).
   - `X-User-Roles`: Lista de roles autorizados separada por comas (ej: `"MESERO"` o `"HOST,MESERO"`).
@@ -56,11 +56,11 @@ El microservicio aplica **PBAC estricto** mediante `@RequirePermissions(PermisoS
 | `sala:tables:delete` | Dar de baja mesa (`DELETE /mesas/:id`, pestaña Configuración de mesas) |
 | `sala:tables:occupy` | Ocupar mesa libre normal o forzada (`POST /mesas/:id/ocupar`) |
 | `sala:tables:update_status` | Registrar salida o marcar limpia (`PATCH /mesas/:id/estado`) |
-| `sala:tables:assign_waiter` | Asignar o reasignar mesero (`POST /mesas/:id/asignacion-mesero`) |
-| `sala:assignments:view` | Consultar asignación e historial de meseros (`GET /mesas/:id/asignacion*`) |
-| `sala:table_unions:view` | Ver uniones activas y badges de unión (`GET /uniones*`) |
-| `sala:table_unions:create` | Crear unión de mesas (`POST /uniones`) |
-| `sala:table_unions:release` | Liberar unión activa (`POST /uniones/:id/liberar`) |
+| `sala:tables:assign_waiter` | Asignar o reasignar mesero (`PUT /mesas/:id/mesero`) |
+| `sala:assignments:view` | Consultar asignación e historial de meseros (`GET /asignaciones`) |
+| `sala:table_unions:view` | Ver uniones activas y badges de unión (`GET /mesas/uniones`) |
+| `sala:table_unions:create` | Crear unión de mesas (`POST /mesas/uniones`) |
+| `sala:table_unions:release` | Liberar unión activa (`POST /mesas/uniones/:id/liberar`) |
 | `sala:reservations:view` | Consultar reservas y disponibilidad (`GET /reservas*`, pestaña Reservas) |
 | `sala:reservations:create` | Crear reserva (`POST /reservas`) |
 | `sala:reservations:update` | Reprogramar reserva (`PATCH /reservas/:id`) |
@@ -177,8 +177,8 @@ Satisface: RF-003–RF-022, RNF-003, RNF-004
 - **RN-11 (Ciclo de reserva y No-show):** Una reserva `Confirmada` puede pasar a:
   - `Completada`: al sentar a los comensales indicando `reservaId`.
   - `Cancelada`: por solicitud del cliente o personal.
-  - `No-show`: si transcurren más de X minutos de tolerancia (configurable, default 15 min) tras la `hora_inicio` sin que los clientes hayan sido recibidos.
-- **RN-12 (Unión atómica por zona):** Una unión requiere ≥ 2 mesas activas, en estado `Libre`, sin unión previa y **pertenecientes a la misma zona** (`zona`). Si alguna mesa no cumple, o si pertenecen a zonas distintas, la solicitud se rechaza con **409 Conflict** (`MESA_NO_DISPONIBLE` o `ZONA_INCOMPATIBLE`) sin modificar ninguna mesa.
+  - `No-show`: si transcurren más de X minutos de tolerancia (configurable vía `RESERVA_NO_SHOW_TOLERANCIA_MINUTOS`, default 15 min) tras la `hora_inicio` sin que los clientes hayan sido recibidos. Validado tanto en cliente como en servidor (`POST /reservas/:id/no-show` responde `409 TRANSICION_INVALIDA` si aún no se cumple la tolerancia).
+- **RN-12 (Unión atómica por zona y precedencia de validaciones):** Una unión requiere ≥ 2 mesas activas, en estado `Libre`, sin unión previa y **pertenecientes a la misma zona** (`zona`). El orden determinista de evaluación es: (1) existencia y vigencia de todas las mesas (`404 MESA_NO_ENCONTRADA`), (2) pertenencia a la misma zona (`409 ZONA_INCOMPATIBLE`), (3) ausencia de unión activa (`409 MESA_EN_UNION`) y estado `Libre` (`409 MESA_NO_DISPONIBLE`), sin modificar ninguna mesa en caso de rechazo.
 - **RN-13 (Ocupación de unión):** Al crear la unión, todas las mesas participantes pasan a `Ocupada` asociadas al mismo `id_union_mesa` y se emite un único `sala.dining_session.iniciada` con `unionId` y `mesasIds`.
 - **RN-14 (Disolución de unión):** Al liberar la unión, ésta pasa a `Disuelta`, cada mesa desvincula su `id_union_mesa` y transiciona atómicamente a `Limpieza pendiente`, publicando `sala.mesa.estado_actualizado` con `unionId: null`.
 - **RN-15 (Bloqueo de mesa unida):** Una mesa vinculada a una unión activa no puede ser alterada individualmente por `PATCH /estado`, ni ocupada, ni dada de baja → 409 `MESA_EN_UNION`.
@@ -445,14 +445,16 @@ Cabeceras AMQP obligatorias:
 
 ### 6.2 WebSocket (Socket.io en `/sala`)
 
-**Autenticación en Handshake:**
-El cliente Socket.io envía el token de acceso en el objeto `auth`:
+**Autenticación en Handshake y autorización de salas (PBAC):**
+El cliente Socket.io envía el token de acceso en el objeto `auth` (o cabecera `Authorization: Bearer <token_jwt>`; no se acepta `?token=` por query string para evitar fugas en logs de proxies):
 ```ts
 const socket = io('/sala', {
   auth: { token: 'Bearer <token_jwt>' }
 });
 ```
-(O como fallback en query param `?token=<token_jwt>`). El Gateway valida el token mediante `JWT_SECRET` (`HS256`) y asocia la identidad del usuario (`sub`) y roles al socket.
+El Gateway valida firma `HS256` (`JWT_SECRET`) y expiración obligatoria (`exp`), rechaza usuarios sin ningún permiso `sala:*` (salvo bypass admin) y exige en `joinRoom`:
+- Sala `plano`: `sala:tables:view`.
+- Sala `recepcion`: `sala:reservations:view` o `sala:waitlist_entries:view`.
 
 | Evento | Payload | Destinatarios |
 |---|---|---|

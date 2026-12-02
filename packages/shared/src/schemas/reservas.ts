@@ -66,7 +66,7 @@ export const actualizarReservaSchema = z
 export const listarReservasQuerySchema = z.object({
   fecha: fechaSchema.optional(),
   mesaId: uuidSchema.optional(),
-  estado: z.nativeEnum(EstadoReserva).optional(),
+  estado: z.enum(EstadoReserva).optional(),
 });
 
 export const consultarDisponibilidadQuerySchema = z.object({
@@ -85,7 +85,7 @@ export const reservaDtoSchema = z.object({
   fecha: fechaSchema,
   horaInicio: horaSchema,
   horaFin: horaSchema,
-  estado: z.nativeEnum(EstadoReserva),
+  estado: z.enum(EstadoReserva),
 });
 
 export type ReservaParamDto = z.infer<typeof reservaParamSchema>;

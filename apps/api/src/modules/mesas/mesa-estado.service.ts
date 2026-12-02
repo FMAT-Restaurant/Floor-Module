@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Inject, Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import {
   EstadoMesa,
@@ -46,8 +46,24 @@ function resolverCorrelationId(correlationId?: string | null): string {
   return limpio && limpio.length > 0 ? limpio : randomUUID();
 }
 
+function construirDetallesConflictoReserva(
+  conflicto: ReservaProximaConflicto,
+  ventanaMinutos: number,
+): Record<string, unknown> {
+  const detalles: Record<string, unknown> = { ventanaMinutos };
+  if (conflicto.reservaId) {
+    detalles.reservaId = conflicto.reservaId;
+    detalles.nombreContacto = conflicto.nombreContacto;
+    detalles.horaInicio = conflicto.horaInicio;
+    detalles.cantidadPersonas = conflicto.cantidadPersonas;
+  }
+  return detalles;
+}
+
 @Injectable()
 export class MesaEstadoService {
+  private readonly logger = new Logger(MesaEstadoService.name);
+
   constructor(
     private readonly repositorio: MesasRepository,
     @Optional() private readonly outboxService?: OutboxService,
@@ -59,16 +75,8 @@ export class MesaEstadoService {
   ) {}
 
   /**
-   * BE-006 · RF-005 · RF-017 · RN-01..RN-05 · RN-16 · ADR-005 · ADR-010:
-   * Ocupa una mesa libre dentro de una transacción ACID:
-   * 1. Valida exclusión mutua entre `reservaId` y `esperaId` (BLOQ-02).
-   * 2. Verifica estado `Libre`, ausencia de unión activa, sobrecupo (`RN-02`) y reserva próxima en
-   *    30 min (`RN-05`, eximiendo la propia `reservaId` en IMP-02).
-   * 3. Acumula `advertencias` si se forzó sobrecupo u ocupación con reserva próxima (BLOQ-03).
-   * 4. Transiciona `Reserva` a `Completada` (`RF-017`) o `ListaEspera` a `Sentado` (BLOQ-02).
-   * 5. Pasa la mesa a `Ocupada` y registra la asignación activa del mesero (`AsignacionMesero`, IMP-01).
-   * 6. Encola `sala.dining_session.iniciada` y `sala.mesa.estado_actualizado` en Outbox con
-   *    payload de dominio puro (BLOQ-01, BLOQ-04).
+   * BE-006 / HALL-07 · RF-005 · RF-017 · RN-01..RN-05 · RN-16 · ADR-005 · ADR-010:
+   * Ocupa una mesa libre dentro de una transacción ACID con baja complejidad cognitiva.
    */
   async ocupar(
     mesaId: string,
@@ -83,55 +91,26 @@ export class MesaEstadoService {
     const meseroId = resolverMeseroId(usuarioOMeseroId, cuerpo.meseroId);
 
     return this.repositorio.enTransaccion(async (repo, tx) => {
-      const mesa = await repo.buscarPorId(mesaId);
-      if (!mesa?.activo) throw mesaNoEncontrada(mesaId);
-      if (mesa.unionMesaId) throw mesaEnUnion(mesa.id);
-      if (mesa.estadoFisico !== EstadoMesa.LIBRE) {
-        throw mesaNoDisponible(mesa.id, mesa.estadoFisico);
-      }
-
+      const mesa = await this.obtenerMesaLibreParaOcupacion(repo, mesaId);
       const advertencias: string[] = [];
 
-      if (cuerpo.comensales > mesa.capacidad) {
-        if (!cuerpo.forzarSobrecupo) {
-          throw sobrecupoDetectado(mesa.id, cuerpo.comensales, mesa.capacidad);
-        }
-        advertencias.push(
-          `Sobrecupo forzado: ${cuerpo.comensales} comensales superan la capacidad física de la mesa (${mesa.capacidad})`,
-        );
+      const advertenciaSobrecupo = this.verificarSobrecupo(mesa, cuerpo);
+      if (advertenciaSobrecupo) {
+        advertencias.push(advertenciaSobrecupo);
       }
 
       const ahora = this.reloj?.ahora() ?? new Date();
-      const ahoraRestaurante = obtenerAhoraRestaurante(this.reloj);
-      const conflictoReserva = await this.evaluarReservaProxima(
+      const advertenciaReserva = await this.verificarReservaProximaEnOcupacion(
         repo,
         mesa,
-        ahoraRestaurante,
-        cuerpo.reservaId,
+        obtenerAhoraRestaurante(this.reloj),
+        cuerpo,
       );
-      if (conflictoReserva !== null) {
-        if (!cuerpo.forzarOcupacion) {
-          const detallesConflicto: Record<string, unknown> = {};
-          if (conflictoReserva.reservaId) {
-            detallesConflicto.reservaId = conflictoReserva.reservaId;
-            detallesConflicto.nombreContacto = conflictoReserva.nombreContacto;
-            detallesConflicto.horaInicio = conflictoReserva.horaInicio;
-            detallesConflicto.cantidadPersonas = conflictoReserva.cantidadPersonas;
-          }
-          throw reservaProximaPresente(mesa.id, detallesConflicto);
-        }
-        advertencias.push(
-          `Ocupación forzada con reserva próxima confirmada en los próximos ${this.ventanaMinutos} minutos`,
-        );
+      if (advertenciaReserva) {
+        advertencias.push(advertenciaReserva);
       }
 
-      if (cuerpo.reservaId !== undefined) {
-        await this.completarReservaAsociada(repo, cuerpo.reservaId, mesa.id);
-      }
-
-      if (cuerpo.esperaId !== undefined) {
-        await this.sentarEsperaAsociada(repo, cuerpo.esperaId, mesa.id);
-      }
+      await this.vincularOrigenOcupacion(repo, mesa.id, cuerpo);
 
       const sessionId = randomUUID();
       const aplicada = await this.aplicarOcupacionEnRepositorio(repo, mesa.id, ahora, sessionId);
@@ -140,40 +119,15 @@ export class MesaEstadoService {
       }
 
       await this.registrarAsignacionMesero(repo, mesa.id, meseroId, ahora);
-
-      const timestamp = ahora.toISOString();
-      const correlationIdFinal = resolverCorrelationId(correlationId);
-
-      const payloadDiningSession: DiningSessionIniciadaPayload = {
+      await this.encolarEventosOcupacion(
+        repo,
+        tx,
+        mesa,
         sessionId,
-        mesaId: mesa.id,
-        unionId: mesa.unionMesaId,
         meseroId,
-        comensales: cuerpo.comensales,
-        numComensales: cuerpo.comensales,
-        timestamp,
-      };
-
-      const payloadEstadoActualizado: MesaEstadoActualizadoPayload = {
-        mesaId: mesa.id,
-        estado: EstadoMesa.OCUPADA,
-        unionId: mesa.unionMesaId,
-        timestamp,
-      };
-
-      await this.persistirEventoOutbox(
-        repo,
-        tx,
-        EVENT_TOPICS.DINING_SESSION_INICIADA,
-        payloadDiningSession,
-        correlationIdFinal,
-      );
-      await this.persistirEventoOutbox(
-        repo,
-        tx,
-        EVENT_TOPICS.MESA_ESTADO_ACTUALIZADO,
-        payloadEstadoActualizado,
-        correlationIdFinal,
+        cuerpo.comensales,
+        ahora.toISOString(),
+        resolverCorrelationId(correlationId),
       );
 
       return {
@@ -196,9 +150,9 @@ export class MesaEstadoService {
   }
 
   /**
-   * RF-006 · RF-007 · RF-008 · RN-06 · RN-07 · RN-15: cambio manual de estado físico de una mesa.
-   * Orden de validación: existe y está activa → no está en unión → transición permitida.
-   * Si se dispone de `OutboxService`, registra `sala.mesa.estado_actualizado` en la misma transacción.
+   * RF-006 · RF-007 · RF-008 · RN-06 · RN-07 · RN-15 · HALL-08 · HALL-09:
+   * Cambio manual de estado físico de una mesa con trazabilidad `x-correlation-id` y
+   * notificación post-commit resiliente ante fallos transitorios de lista de espera.
    */
   async actualizarEstado(
     mesaId: string,
@@ -234,10 +188,134 @@ export class MesaEstadoService {
     });
 
     if (estado === EstadoMesa.LIBRE && this.esperaService) {
-      await this.esperaService.notificarSiguienteCompatible(resultado.mesaId, resultado.capacidad);
+      await this.notificarListaEsperaSeguro(resultado.mesaId, resultado.capacidad, correlationId);
     }
 
     return { mesaId: resultado.mesaId, estado: resultado.estado };
+  }
+
+  private async obtenerMesaLibreParaOcupacion(
+    repo: MesasRepository,
+    mesaId: string,
+  ): Promise<MesaRegistro> {
+    const mesa = await repo.buscarPorId(mesaId);
+    if (!mesa?.activo) throw mesaNoEncontrada(mesaId);
+    if (mesa.unionMesaId) throw mesaEnUnion(mesa.id);
+    if (mesa.estadoFisico !== EstadoMesa.LIBRE) {
+      throw mesaNoDisponible(mesa.id, mesa.estadoFisico);
+    }
+    return mesa;
+  }
+
+  private verificarSobrecupo(mesa: MesaRegistro, cuerpo: OcuparMesaDto): string | null {
+    if (cuerpo.comensales <= mesa.capacidad) {
+      return null;
+    }
+    if (!cuerpo.forzarSobrecupo) {
+      throw sobrecupoDetectado(mesa.id, cuerpo.comensales, mesa.capacidad);
+    }
+    return `Sobrecupo forzado: ${cuerpo.comensales} comensales superan la capacidad física de la mesa (${mesa.capacidad})`;
+  }
+
+  private async verificarReservaProximaEnOcupacion(
+    repo: MesasRepository,
+    mesa: MesaRegistro,
+    ahoraRestaurante: Date,
+    cuerpo: OcuparMesaDto,
+  ): Promise<string | null> {
+    const conflictoReserva = await this.evaluarReservaProxima(
+      repo,
+      mesa,
+      ahoraRestaurante,
+      cuerpo.reservaId,
+    );
+    if (conflictoReserva === null) {
+      return null;
+    }
+    if (!cuerpo.forzarOcupacion) {
+      throw reservaProximaPresente(
+        mesa.id,
+        construirDetallesConflictoReserva(conflictoReserva, this.ventanaMinutos),
+      );
+    }
+    return `Ocupación forzada con reserva próxima confirmada en los próximos ${this.ventanaMinutos} minutos`;
+  }
+
+  private async vincularOrigenOcupacion(
+    repo: MesasRepository,
+    mesaId: string,
+    cuerpo: OcuparMesaDto,
+  ): Promise<void> {
+    if (cuerpo.reservaId !== undefined) {
+      await this.completarReservaAsociada(repo, cuerpo.reservaId, mesaId);
+    }
+    if (cuerpo.esperaId !== undefined) {
+      await this.sentarEsperaAsociada(repo, cuerpo.esperaId, mesaId);
+    }
+  }
+
+  private async encolarEventosOcupacion(
+    repo: MesasRepository,
+    tx: Prisma.TransactionClient | undefined,
+    mesa: MesaRegistro,
+    sessionId: string,
+    meseroId: string,
+    comensales: number,
+    timestamp: string,
+    correlationId: string,
+  ): Promise<void> {
+    const payloadDiningSession: DiningSessionIniciadaPayload = {
+      sessionId,
+      mesaId: mesa.id,
+      unionId: mesa.unionMesaId,
+      meseroId,
+      comensales,
+      numComensales: comensales,
+      timestamp,
+    };
+
+    const payloadEstadoActualizado: MesaEstadoActualizadoPayload = {
+      mesaId: mesa.id,
+      estado: EstadoMesa.OCUPADA,
+      unionId: mesa.unionMesaId,
+      timestamp,
+    };
+
+    await this.persistirEventoOutbox(
+      repo,
+      tx,
+      EVENT_TOPICS.DINING_SESSION_INICIADA,
+      payloadDiningSession,
+      correlationId,
+    );
+    await this.persistirEventoOutbox(
+      repo,
+      tx,
+      EVENT_TOPICS.MESA_ESTADO_ACTUALIZADO,
+      payloadEstadoActualizado,
+      correlationId,
+    );
+  }
+
+  private async notificarListaEsperaSeguro(
+    mesaId: string,
+    capacidad: number,
+    correlationId?: string,
+  ): Promise<void> {
+    try {
+      await this.esperaService?.notificarSiguienteCompatible(mesaId, capacidad);
+    } catch (error) {
+      const mensaje = error instanceof Error ? error.message : String(error);
+      this.logger.error(
+        JSON.stringify({
+          msg: 'Fallo no bloqueante al notificar lista de espera tras liberar mesa',
+          mesaId,
+          capacidad,
+          correlationId: correlationId ?? null,
+          error: mensaje,
+        }),
+      );
+    }
   }
 
   private async evaluarReservaProxima(

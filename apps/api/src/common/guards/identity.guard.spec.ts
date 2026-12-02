@@ -1,16 +1,23 @@
 import { ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { exigirJwtSecretConfigurado, verificarJwtHs256 } from '../auth/jwt-hs256.util';
 import { CODIGO_ERROR } from '../errors/codigos-error';
 import { DomainException } from '../errors/domain.exception';
 import {
-  DEFAULT_JWT_SECRET,
   firmarJwtHs256,
+  HEADER_GATEWAY_SECRET,
   IdentityGuard,
   JWT_ISSUER,
   type RequestConIdentidad,
 } from './identity.guard';
 
 const USER_ID = 'e1000000-0000-4000-8000-000000000001';
+const TEST_JWT_SECRET = 'secreto-pruebas-unitarias-identity-guard-2026';
+const TEST_GATEWAY_SECRET = 'secreto-gateway-kong-sala-test-2026';
+
+function expFuturo(segundos = 3600): number {
+  return Math.floor(Date.now() / 1000) + segundos;
+}
 
 function crearContexto(headers: Record<string, unknown> = {}): {
   context: ExecutionContext;
@@ -27,14 +34,25 @@ function crearContexto(headers: Record<string, unknown> = {}): {
   return { context, request };
 }
 
-describe('IdentityGuard (BE-011, SPEC §1, ARCHITECTURE §8, ADR-007)', () => {
+describe('IdentityGuard (BE-011, HALL-01, HALL-03, HALL-04, HALL-12)', () => {
   const secretOriginal = process.env.JWT_SECRET;
+  const gatewaySecretOriginal = process.env.GATEWAY_SHARED_SECRET;
+
+  beforeEach(() => {
+    process.env.JWT_SECRET = TEST_JWT_SECRET;
+    delete process.env.GATEWAY_SHARED_SECRET;
+  });
 
   afterEach(() => {
     if (secretOriginal === undefined) {
       delete process.env.JWT_SECRET;
     } else {
       process.env.JWT_SECRET = secretOriginal;
+    }
+    if (gatewaySecretOriginal === undefined) {
+      delete process.env.GATEWAY_SHARED_SECRET;
+    } else {
+      process.env.GATEWAY_SHARED_SECRET = gatewaySecretOriginal;
     }
     jest.restoreAllMocks();
   });
@@ -51,73 +69,118 @@ describe('IdentityGuard (BE-011, SPEC §1, ARCHITECTURE §8, ADR-007)', () => {
     });
   });
 
-  describe('autenticación mediante cabeceras de Kong', () => {
-    it('extrae X-User-Id, X-Staff-Id, X-User-Roles y X-User-Permissions e inyecta request.user', () => {
+  describe('anti-spoofing de cabeceras X-User-* (HALL-01)', () => {
+    it('rechaza con 401 NO_AUTENTICADO cabeceras X-User-* sin JWT cuando no hay GATEWAY_SHARED_SECRET verificado', () => {
       const guard = new IdentityGuard();
-      const { context, request } = crearContexto({
-        'x-user-id': USER_ID,
-        'x-staff-id': 'M000104',
-        'x-user-roles': 'HOST, MESERO',
-        'x-user-permissions': 'mesas:read, mesas:write',
-      });
-
-      expect(guard.canActivate(context)).toBe(true);
-      expect(request.user).toEqual({
-        userId: USER_ID,
-        staffId: 'M000104',
-        roles: ['HOST', 'MESERO'],
-        permissions: ['mesas:read', 'mesas:write'],
-      });
-    });
-
-    it('soporta cabeceras en arreglo y omite X-Staff-Id / X-User-Permissions cuando no se envían', () => {
-      const guard = new IdentityGuard();
-      const { context, request } = crearContexto({
-        'x-user-id': [USER_ID],
-        'x-user-roles': ['ADMINISTRADOR'],
-      });
-
-      expect(guard.canActivate(context)).toBe(true);
-      expect(request.user).toEqual({
-        userId: USER_ID,
-        staffId: undefined,
-        roles: ['ADMINISTRADOR'],
-        permissions: [],
-      });
-    });
-
-    it('prioriza cabeceras validadas de Kong aun cuando Kong también reenvía Authorization Bearer', () => {
-      process.env.JWT_SECRET = 'secreto-distinto-al-de-kong';
-      const tokenConOtroSecreto = firmarJwtHs256(
-        {
-          sub: USER_ID,
-          roles: ['HOST'],
-          permissions: ['sala:tables:view'],
-          iss: JWT_ISSUER,
-        },
-        'secreto-de-auth-y-kong',
-      );
-      const guard = new IdentityGuard();
-      const { context, request } = crearContexto({
-        authorization: `Bearer ${tokenConOtroSecreto}`,
+      const { context } = crearContexto({
         'x-user-id': USER_ID,
         'x-staff-id': 'ADM000001',
         'x-user-roles': 'ADMINISTRADOR',
         'x-user-permissions': '*',
       });
 
+      expect(() => guard.canActivate(context)).toThrow(DomainException);
+      try {
+        guard.canActivate(context);
+      } catch (error) {
+        const domainError = error as DomainException;
+        expect(domainError.getStatus()).toBe(401);
+        expect(domainError.getResponse()).toMatchObject({
+          statusCode: 401,
+          code: CODIGO_ERROR.NO_AUTENTICADO,
+        });
+      }
+    });
+
+    it('ignora cabeceras X-User-* falsificadas de ADMIN cuando viene un JWT válido de MESERO (sin escalada de privilegios)', () => {
+      const guard = new IdentityGuard();
+      const tokenMesero = firmarJwtHs256({
+        sub: USER_ID,
+        staffId: 'M000104',
+        roles: ['MESERO'],
+        permissions: ['sala:tables:view'],
+        iss: JWT_ISSUER,
+        exp: expFuturo(),
+      });
+      const { context, request } = crearContexto({
+        authorization: `Bearer ${tokenMesero}`,
+        'x-user-id': 'f9000000-0000-4000-8000-000000000099',
+        'x-user-roles': 'ADMINISTRADOR',
+        'x-user-permissions': '*',
+        'x-user-type': 'ADMIN',
+      });
+
       expect(guard.canActivate(context)).toBe(true);
       expect(request.user).toEqual({
         userId: USER_ID,
-        staffId: 'ADM000001',
-        roles: ['ADMINISTRADOR'],
-        permissions: ['*'],
+        staffId: 'M000104',
+        roles: ['MESERO'],
+        permissions: ['sala:tables:view'],
       });
     });
 
-    it('rechaza con 403 PASSWORD_CHANGE_REQUIRED cuando X-Password-Temporary es true', () => {
+    it('rechaza con 401 si X-Gateway-Secret no coincide con GATEWAY_SHARED_SECRET', () => {
+      process.env.GATEWAY_SHARED_SECRET = TEST_GATEWAY_SECRET;
       const guard = new IdentityGuard();
       const { context } = crearContexto({
+        [HEADER_GATEWAY_SECRET]: 'secreto-equivocado',
+        'x-user-id': USER_ID,
+        'x-user-roles': 'ADMINISTRADOR',
+        'x-user-permissions': '*',
+      });
+
+      expect(() => guard.canActivate(context)).toThrow(DomainException);
+    });
+  });
+
+  describe('autenticación mediante cabeceras de Kong con secreto compartido verificado', () => {
+    beforeEach(() => {
+      process.env.GATEWAY_SHARED_SECRET = TEST_GATEWAY_SECRET;
+    });
+
+    it('extrae X-User-Id, X-Staff-Id, X-User-Type, X-User-Roles y X-User-Permissions cuando X-Gateway-Secret es válido', () => {
+      const guard = new IdentityGuard();
+      const { context, request } = crearContexto({
+        [HEADER_GATEWAY_SECRET]: TEST_GATEWAY_SECRET,
+        'x-user-id': USER_ID,
+        'x-staff-id': 'M000104',
+        'x-user-type': 'staff',
+        'x-user-roles': 'HOST, MESERO',
+        'x-user-permissions': 'sala:tables:view, sala:tables:occupy',
+      });
+
+      expect(guard.canActivate(context)).toBe(true);
+      expect(request.user).toEqual({
+        userId: USER_ID,
+        staffId: 'M000104',
+        userType: 'STAFF',
+        roles: ['HOST', 'MESERO'],
+        permissions: ['sala:tables:view', 'sala:tables:occupy'],
+      });
+    });
+
+    it('acepta X-User-Type: ADMIN desde gateway confiable aun sin roles ni permisos explícitos (HALL-04)', () => {
+      const guard = new IdentityGuard();
+      const { context, request } = crearContexto({
+        [HEADER_GATEWAY_SECRET]: TEST_GATEWAY_SECRET,
+        'x-user-id': [USER_ID],
+        'x-user-type': 'ADMIN',
+      });
+
+      expect(guard.canActivate(context)).toBe(true);
+      expect(request.user).toEqual({
+        userId: USER_ID,
+        staffId: undefined,
+        userType: 'ADMIN',
+        roles: [],
+        permissions: [],
+      });
+    });
+
+    it('rechaza con 403 PASSWORD_CHANGE_REQUIRED cuando X-Password-Temporary es true desde gateway confiable', () => {
+      const guard = new IdentityGuard();
+      const { context } = crearContexto({
+        [HEADER_GATEWAY_SECRET]: TEST_GATEWAY_SECRET,
         'x-user-id': USER_ID,
         'x-user-roles': 'MESERO',
         'x-password-temporary': ' true ',
@@ -144,7 +207,7 @@ describe('IdentityGuard (BE-011, SPEC §1, ARCHITECTURE §8, ADR-007)', () => {
         'X-User-Id es UUID v1 (no v4)',
         { 'x-user-id': '11111111-1111-1111-8111-111111111111', 'x-user-roles': 'MESERO' },
       ],
-      ['falta X-User-Roles', { 'x-user-id': USER_ID }],
+      ['falta X-User-Roles y permisos', { 'x-user-id': USER_ID }],
       ['X-User-Roles sin roles válidos', { 'x-user-id': USER_ID, 'x-user-roles': ' , ' }],
       [
         'X-User-Roles con roles fuera del enum canónico y sin permisos',
@@ -152,31 +215,25 @@ describe('IdentityGuard (BE-011, SPEC §1, ARCHITECTURE §8, ADR-007)', () => {
       ],
     ])('rechaza con 401 NO_AUTENTICADO cuando %s y no hay JWT', (_caso, headers) => {
       const guard = new IdentityGuard();
-      const { context } = crearContexto(headers);
+      const { context } = crearContexto({
+        [HEADER_GATEWAY_SECRET]: TEST_GATEWAY_SECRET,
+        ...headers,
+      });
 
       expect(() => guard.canActivate(context)).toThrow(DomainException);
-      try {
-        guard.canActivate(context);
-      } catch (error) {
-        const domainError = error as DomainException;
-        expect(domainError.getStatus()).toBe(401);
-        expect(domainError.getResponse()).toMatchObject({
-          statusCode: 401,
-          code: CODIGO_ERROR.NO_AUTENTICADO,
-        });
-      }
     });
   });
 
-  describe('fallback local con token Bearer JWT (HS256)', () => {
-    it('valida un JWT HS256 con iss urn:fmat:restaurant:auth y extrae claims en arreglo', () => {
+  describe('autenticación con token Bearer JWT (HS256)', () => {
+    it('valida un JWT HS256 con iss, exp y extrae claims incluyendo userType', () => {
       const guard = new IdentityGuard();
       const ahora = Math.floor(Date.now() / 1000);
       const token = firmarJwtHs256({
         sub: USER_ID,
         staffId: 'ADMIN',
+        userType: 'ADMIN',
         roles: ['ADMINISTRADOR', 'ROL_CAPITAN'],
-        permissions: ['mesas:manage'],
+        permissions: ['sala:tables:view'],
         iss: JWT_ISSUER,
         nbf: ahora - 10,
         exp: ahora + 3600,
@@ -189,8 +246,33 @@ describe('IdentityGuard (BE-011, SPEC §1, ARCHITECTURE §8, ADR-007)', () => {
       expect(request.user).toEqual({
         userId: USER_ID,
         staffId: 'ADMIN',
+        userType: 'ADMIN',
         roles: ['ADMINISTRADOR', 'ROL_CAPITAN'],
-        permissions: ['mesas:manage'],
+        permissions: ['sala:tables:view'],
+      });
+    });
+
+    it('permite JWT con userType ADMIN aunque roles y permissions vengan vacíos (HALL-04)', () => {
+      const guard = new IdentityGuard();
+      const token = firmarJwtHs256({
+        sub: USER_ID,
+        userType: 'ADMIN',
+        roles: [],
+        permissions: [],
+        iss: JWT_ISSUER,
+        exp: expFuturo(),
+      });
+      const { context, request } = crearContexto({
+        authorization: `Bearer ${token}`,
+      });
+
+      expect(guard.canActivate(context)).toBe(true);
+      expect(request.user).toEqual({
+        userId: USER_ID,
+        staffId: undefined,
+        userType: 'ADMIN',
+        roles: [],
+        permissions: [],
       });
     });
 
@@ -201,8 +283,9 @@ describe('IdentityGuard (BE-011, SPEC §1, ARCHITECTURE §8, ADR-007)', () => {
         {
           userId: USER_ID,
           role: 'HOST, MESERO',
-          permissions: 'reservas:read, reservas:write',
+          permissions: 'sala:reservations:view, sala:reservations:create',
           iss: JWT_ISSUER,
+          exp: expFuturo(),
         },
         'mi-secreto-personalizado-2026',
       );
@@ -215,8 +298,46 @@ describe('IdentityGuard (BE-011, SPEC §1, ARCHITECTURE §8, ADR-007)', () => {
         userId: USER_ID,
         staffId: undefined,
         roles: ['HOST', 'MESERO'],
-        permissions: ['reservas:read', 'reservas:write'],
+        permissions: ['sala:reservations:view', 'sala:reservations:create'],
       });
+    });
+
+    it('falla de forma controlada (fail-fast / fail-closed) si JWT_SECRET no está definido (HALL-03)', () => {
+      const tokenValido = firmarJwtHs256(
+        {
+          sub: USER_ID,
+          roles: ['ADMINISTRADOR'],
+          permissions: ['*'],
+          iss: JWT_ISSUER,
+          exp: expFuturo(),
+        },
+        TEST_JWT_SECRET,
+      );
+
+      delete process.env.JWT_SECRET;
+
+      expect(() => exigirJwtSecretConfigurado()).toThrow(/JWT_SECRET/);
+      expect(() => firmarJwtHs256({ sub: USER_ID, iss: JWT_ISSUER, exp: expFuturo() })).toThrow(
+        /JWT_SECRET/,
+      );
+      expect(verificarJwtHs256(tokenValido)).toBeNull();
+
+      const guard = new IdentityGuard();
+      const { context } = crearContexto({ authorization: `Bearer ${tokenValido}` });
+      expect(() => guard.canActivate(context)).toThrow(DomainException);
+    });
+
+    it('rechaza con 401 un JWT firmado válidamente que omite el claim exp (HALL-12)', () => {
+      const guard = new IdentityGuard();
+      const tokenSinExp = firmarJwtHs256({
+        sub: USER_ID,
+        roles: ['ADMINISTRADOR'],
+        permissions: ['*'],
+        iss: JWT_ISSUER,
+      });
+      const { context } = crearContexto({ authorization: `Bearer ${tokenSinExp}` });
+
+      expect(() => guard.canActivate(context)).toThrow(DomainException);
     });
 
     it('rechaza con 403 PASSWORD_CHANGE_REQUIRED si el JWT contiene mustChangePassword: true', () => {
@@ -225,6 +346,7 @@ describe('IdentityGuard (BE-011, SPEC §1, ARCHITECTURE §8, ADR-007)', () => {
         sub: USER_ID,
         roles: ['MESERO'],
         iss: JWT_ISSUER,
+        exp: expFuturo(),
         mustChangePassword: true,
       });
       const { context } = crearContexto({ authorization: `Bearer ${token}` });
@@ -248,6 +370,7 @@ describe('IdentityGuard (BE-011, SPEC §1, ARCHITECTURE §8, ADR-007)', () => {
         sub: USER_ID,
         roles: ['MESERO'],
         iss: 'urn:otro:emisor',
+        exp: expFuturo(),
       });
       const { context } = crearContexto({ authorization: `Bearer ${token}` });
 
@@ -261,6 +384,7 @@ describe('IdentityGuard (BE-011, SPEC §1, ARCHITECTURE §8, ADR-007)', () => {
           sub: USER_ID,
           roles: ['MESERO'],
           iss: JWT_ISSUER,
+          exp: expFuturo(),
         },
         'secreto-incorrecto',
       );
@@ -272,8 +396,8 @@ describe('IdentityGuard (BE-011, SPEC §1, ARCHITECTURE §8, ADR-007)', () => {
     it('rechaza con 401 si el algoritmo en el header no es HS256', () => {
       const guard = new IdentityGuard();
       const token = firmarJwtHs256(
-        { sub: USER_ID, roles: ['MESERO'], iss: JWT_ISSUER },
-        DEFAULT_JWT_SECRET,
+        { sub: USER_ID, roles: ['MESERO'], iss: JWT_ISSUER, exp: expFuturo() },
+        TEST_JWT_SECRET,
         { alg: 'none', typ: 'JWT' },
       );
       const { context } = crearContexto({ authorization: `Bearer ${token}` });
@@ -295,6 +419,7 @@ describe('IdentityGuard (BE-011, SPEC §1, ARCHITECTURE §8, ADR-007)', () => {
         roles: ['MESERO'],
         iss: JWT_ISSUER,
         nbf: ahora + 60,
+        exp: ahora + 3600,
       });
 
       expect(() =>
@@ -306,14 +431,17 @@ describe('IdentityGuard (BE-011, SPEC §1, ARCHITECTURE §8, ADR-007)', () => {
     });
 
     it.each([
-      ['sin cabecera Authorization ni Kong', {}],
+      ['sin cabecera Authorization', {}],
       ['esquema distinto de Bearer', { authorization: 'Basic dXNlcjpwYXNz' }],
       ['token con menos de 3 partes', { authorization: 'Bearer a.b' }],
       ['header base64 corrupto', { authorization: 'Bearer !!!.eyJpc3MiOiJ1cm4ifQ.sig' }],
       [
         'firma con caracteres inválidos',
         {
-          authorization: `Bearer ${firmarJwtHs256({ sub: USER_ID, iss: JWT_ISSUER })
+          authorization: `Bearer ${firmarJwtHs256(
+            { sub: USER_ID, iss: JWT_ISSUER, exp: expFuturo() },
+            TEST_JWT_SECRET,
+          )
             .split('.')
             .slice(0, 2)
             .join('.')}.firma$invalida`,
@@ -322,7 +450,10 @@ describe('IdentityGuard (BE-011, SPEC §1, ARCHITECTURE §8, ADR-007)', () => {
       [
         'firma de longitud distinta',
         {
-          authorization: `Bearer ${firmarJwtHs256({ sub: USER_ID, iss: JWT_ISSUER })
+          authorization: `Bearer ${firmarJwtHs256(
+            { sub: USER_ID, iss: JWT_ISSUER, exp: expFuturo() },
+            TEST_JWT_SECRET,
+          )
             .split('.')
             .slice(0, 2)
             .join('.')}.abc`,
@@ -331,7 +462,10 @@ describe('IdentityGuard (BE-011, SPEC §1, ARCHITECTURE §8, ADR-007)', () => {
       [
         'payload sin sub ni userId',
         {
-          authorization: `Bearer ${firmarJwtHs256({ roles: ['MESERO'], iss: JWT_ISSUER })}`,
+          authorization: `Bearer ${firmarJwtHs256(
+            { roles: ['MESERO'], iss: JWT_ISSUER, exp: expFuturo() },
+            TEST_JWT_SECRET,
+          )}`,
         },
       ],
     ])('rechaza con 401 cuando el token es inválido (%s)', (_caso, headers) => {

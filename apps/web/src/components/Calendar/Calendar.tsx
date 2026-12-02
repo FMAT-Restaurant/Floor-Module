@@ -18,6 +18,7 @@ interface CalendarDay {
   readonly isCurrentMonth: boolean;
   readonly isSelected: boolean;
   readonly isToday: boolean;
+  readonly isDisabled: boolean;
 }
 
 const MESES = [
@@ -44,7 +45,19 @@ function formatearFechaISO(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
-export function Calendar({ value, onChange, className }: CalendarProps): React.JSX.Element {
+function esFechaFueraDeRango(dateString: string, minDate?: string, maxDate?: string): boolean {
+  if (minDate && dateString < minDate) return true;
+  if (maxDate && dateString > maxDate) return true;
+  return false;
+}
+
+export function Calendar({
+  value,
+  onChange,
+  className,
+  minDate,
+  maxDate,
+}: CalendarProps): React.JSX.Element {
   const initialDate = useMemo(() => {
     if (value && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
       const [y, m, d] = value.split('-').map(Number);
@@ -80,6 +93,7 @@ export function Calendar({ value, onChange, className }: CalendarProps): React.J
         isCurrentMonth: false,
         isSelected: value === str,
         isToday: hoyStr === str,
+        isDisabled: esFechaFueraDeRango(str, minDate, maxDate),
       });
     }
 
@@ -95,6 +109,7 @@ export function Calendar({ value, onChange, className }: CalendarProps): React.J
         isCurrentMonth: true,
         isSelected: value === str,
         isToday: hoyStr === str,
+        isDisabled: esFechaFueraDeRango(str, minDate, maxDate),
       });
     }
 
@@ -111,11 +126,12 @@ export function Calendar({ value, onChange, className }: CalendarProps): React.J
         isCurrentMonth: false,
         isSelected: value === str,
         isToday: hoyStr === str,
+        isDisabled: esFechaFueraDeRango(str, minDate, maxDate),
       });
     }
 
     return days;
-  }, [currentYear, currentMonth, value, hoyStr]);
+  }, [currentYear, currentMonth, value, hoyStr, minDate, maxDate]);
 
   const handlePrevMonth = () => {
     if (currentMonth === 0) {
@@ -136,6 +152,9 @@ export function Calendar({ value, onChange, className }: CalendarProps): React.J
   };
 
   const handleSelectDay = (day: CalendarDay) => {
+    if (day.isDisabled) {
+      return;
+    }
     if (!day.isCurrentMonth) {
       setCurrentYear(day.date.getFullYear());
       setCurrentMonth(day.date.getMonth());
@@ -195,6 +214,8 @@ export function Calendar({ value, onChange, className }: CalendarProps): React.J
               key={day.dateString}
               type="button"
               role="gridcell"
+              disabled={day.isDisabled}
+              aria-disabled={day.isDisabled || undefined}
               aria-label={`${day.dayNumber} de ${MESES[day.date.getMonth()]} de ${day.date.getFullYear()}${
                 !day.isCurrentMonth ? ' (fuera del mes)' : ''
               }`}
@@ -202,15 +223,17 @@ export function Calendar({ value, onChange, className }: CalendarProps): React.J
               onClick={() => handleSelectDay(day)}
               className={cn(
                 'h-8 w-8 text-xs rounded-control flex items-center justify-center transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-primary',
-                // Fechas del mes actual vs Fechas fuera del mes seleccionado:
-                // Las fechas fuera del mes se muestran con gris más tenue y mayor transparencia
-                day.isCurrentMonth
-                  ? 'text-ink font-medium hover:bg-canvas'
-                  : 'text-gray-400 opacity-40 hover:opacity-75 hover:bg-canvas/60',
+                // Fechas fuera del rango [minDate, maxDate] (HALL-17d)
+                day.isDisabled
+                  ? 'text-gray-300 opacity-40 cursor-not-allowed'
+                  : day.isCurrentMonth
+                    ? 'text-ink font-medium hover:bg-canvas'
+                    : 'text-gray-400 opacity-40 hover:opacity-75 hover:bg-canvas/60',
                 // Fecha de hoy (si no está seleccionada)
                 day.isToday && !day.isSelected && 'border border-primary/50 font-bold',
                 // Fecha seleccionada
                 day.isSelected &&
+                  !day.isDisabled &&
                   'bg-primary text-white font-semibold shadow-sm hover:bg-primary-hover hover:text-white opacity-100',
               )}
             >

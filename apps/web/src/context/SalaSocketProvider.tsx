@@ -8,6 +8,8 @@ import type {
 } from '@floor/shared';
 import { queryClient as defaultQueryClient } from '../api/queryClient';
 import { queryKeys } from '../api/queryKeys';
+import { PermisoSala } from '../auth/permissions';
+import { useSalaAuth } from './SalaAuthContext';
 import {
   SalaSocketContext,
   getAuthToken,
@@ -16,6 +18,15 @@ import {
   type SalaSocketProviderProps,
   type UseSalaSocketReturn,
 } from './SalaSocketContext';
+
+type SalaWsRoom = 'plano' | 'recepcion';
+
+function emitirJoinRooms(socket: Socket, salas: readonly SalaWsRoom[]): void {
+  if (salas.length === 0 || typeof socket.emit !== 'function') {
+    return;
+  }
+  socket.emit('joinRoom', { salas: [...salas] });
+}
 
 function useSafeQueryClient(customClient?: QueryClient): QueryClient {
   try {
@@ -38,11 +49,32 @@ export function SalaSocketProvider({
   onEsperaMesaDisponible,
 }: Readonly<SalaSocketProviderProps>) {
   const queryClient = useSafeQueryClient(propQueryClient);
+  const { can, canAny } = useSalaAuth();
+
+  const puedeVerPlano = can(PermisoSala.TABLES_VIEW);
+  const puedeVerRecepcion = canAny([
+    PermisoSala.RESERVATIONS_VIEW,
+    PermisoSala.WAITLIST_ENTRIES_VIEW,
+  ]);
+  const salasAutorizadas = useMemo<SalaWsRoom[]>(() => {
+    const salas: SalaWsRoom[] = [];
+    if (puedeVerPlano) salas.push('plano');
+    if (puedeVerRecepcion) salas.push('recepcion');
+    return salas;
+  }, [puedeVerPlano, puedeVerRecepcion]);
 
   const [socket, setSocket] = useState<Socket | null>(() => customSocket ?? null);
   const [isConnected, setIsConnected] = useState<boolean>(() => customSocket?.connected ?? false);
   const [isReconnecting, setIsReconnecting] = useState<boolean>(false);
   const [lastEvent, setLastEvent] = useState<SalaSocketEventMeta | null>(null);
+
+  const salasAutorizadasRef = useRef<SalaWsRoom[]>(salasAutorizadas);
+  useEffect(() => {
+    salasAutorizadasRef.current = salasAutorizadas;
+    if (socket?.connected) {
+      emitirJoinRooms(socket, salasAutorizadas);
+    }
+  }, [salasAutorizadas, socket]);
 
   const providerCallbacksRef = useRef({
     onMesaEstadoActualizado,
@@ -86,8 +118,13 @@ export function SalaSocketProvider({
     const invalidateOnReconnect = () => {
       setIsConnected(true);
       setIsReconnecting(false);
+      // HALL-05: suscripción explícita a las salas autorizadas según PBAC en connect y reconnect
+      emitirJoinRooms(s, salasAutorizadasRef.current);
+      // HALL-24: reconciliación integral de caché al conectar/reconectar
       void queryClient.invalidateQueries({ queryKey: queryKeys.mesas.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.reservas.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.espera.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.uniones.all });
     };
 
     const handleConnect = () => {
@@ -113,7 +150,13 @@ export function SalaSocketProvider({
     const handleMesaEstadoActualizado = (payload: MesaEstadoActualizadoPayload) => {
       setLastEvent({ name: 'mesa.estado_actualizado', timestamp: Date.now() });
 
+      // HALL-24: invalidación completa incluyendo listado admin (`mesas.all`),
+      // reservas, espera y uniones (incluso en disolución cuando `unionId === null`).
+      void queryClient.invalidateQueries({ queryKey: queryKeys.mesas.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.mesas.enVivo() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.reservas.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.espera.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.uniones.all });
 
       if (payload?.mesaId != null) {
         void queryClient.invalidateQueries({
@@ -127,10 +170,6 @@ export function SalaSocketProvider({
             queryKey: queryKeys.mesas.detail(String(id)),
           });
         });
-      }
-
-      if (payload?.unionId) {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.uniones.all });
       }
 
       providerCallbacksRef.current.onMesaEstadoActualizado?.(payload);
@@ -173,6 +212,7 @@ export function SalaSocketProvider({
     if (s.connected) {
       setIsConnected(true);
       setIsReconnecting(false);
+      emitirJoinRooms(s, salasAutorizadasRef.current);
     }
 
     return () => {

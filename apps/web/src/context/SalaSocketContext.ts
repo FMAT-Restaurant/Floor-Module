@@ -50,13 +50,17 @@ function stripTrailingSlashes(str: string): string {
   return result;
 }
 
-const DEFAULT_WS_BASE_URL = 'http://localhost:8085';
+const DEFAULT_WS_BASE_URL = 'http://localhost:5174';
 
+/**
+ * HALL-01: enruta Socket.IO por el mismo origen HTTP del módulo (`nginx.conf` `:5174/socket.io/`
+ * o proxy de Vite en desarrollo) para no exponer directamente el puerto `:8085` del backend.
+ */
 export function resolveRemoteWsOrigin(moduleUrl: string = import.meta.url): string {
   try {
     const parsed = new URL(moduleUrl);
     if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname) {
-      return `${parsed.protocol}//${parsed.hostname}:8085`;
+      return parsed.origin;
     }
   } catch {
     // Entornos sin URL HTTP válida (p. ej. file:// en Vitest)

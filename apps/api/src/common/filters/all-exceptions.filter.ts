@@ -11,6 +11,7 @@ import type { ApiErrorResponseDto } from '@floor/shared';
 import { CODIGO_ERROR } from '../errors/codigos-error';
 import { DomainException } from '../errors/domain.exception';
 import { traducirErrorPrisma } from '../errors/prisma-error.translator';
+import type { RequestConIdentidad } from '../guards/identity.guard';
 import {
   CORRELATION_ID_HEADER,
   resolverCorrelationId,
@@ -51,16 +52,48 @@ export class AllExceptionsFilter implements ExceptionFilter {
   catch(exception: unknown, host: ArgumentsHost): void {
     const http = host.switchToHttp();
     const respuesta = http.getResponse<Response>();
+    const request =
+      typeof http.getRequest === 'function' ? http.getRequest<RequestConIdentidad>() : undefined;
+    const correlationId =
+      request?.correlationId ??
+      resolverCorrelationId(request?.headers as Record<string, unknown> | undefined);
+
     if (typeof respuesta.setHeader === 'function') {
-      const request =
-        typeof http.getRequest === 'function'
-          ? http.getRequest<{ headers?: Record<string, unknown> }>()
-          : undefined;
-      const correlationId = resolverCorrelationId(request?.headers);
       respuesta.setHeader(CORRELATION_ID_HEADER, correlationId);
     }
+
     const cuerpo = this.aCuerpoDeError(exception);
+    this.registrarRechazoSeguridad(cuerpo, request, correlationId);
     respuesta.status(cuerpo.statusCode).json(cuerpo);
+  }
+
+  /**
+   * HALL-15 / RNF-011: los guards se ejecutan antes que CorrelationInterceptor,
+   * por lo que registramos explícitamente los rechazos 401 y 403 en JSON estructurado.
+   */
+  private registrarRechazoSeguridad(
+    cuerpo: ApiErrorResponseDto,
+    request: RequestConIdentidad | undefined,
+    correlationId: string,
+  ): void {
+    if (
+      cuerpo.statusCode !== HttpStatus.UNAUTHORIZED &&
+      cuerpo.statusCode !== HttpStatus.FORBIDDEN
+    ) {
+      return;
+    }
+
+    this.logger.warn(
+      JSON.stringify({
+        msg: 'Solicitud rechazada por autenticación o autorización',
+        correlationId,
+        method: request?.method ?? 'UNKNOWN',
+        route: request?.originalUrl ?? request?.url ?? '/',
+        statusCode: cuerpo.statusCode,
+        code: cuerpo.code,
+        userId: request?.user?.userId ?? null,
+      }),
+    );
   }
 
   private aCuerpoDeError(exception: unknown): ApiErrorResponseDto {

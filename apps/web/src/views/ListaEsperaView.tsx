@@ -15,29 +15,35 @@ import {
 } from 'lucide-react';
 import {
   EstadoEspera,
+  EstadoMesa,
   crearEsperaSchema,
   type CrearEsperaRequestDto,
   type EsperaDto,
   type EsperaMesaDisponiblePayload,
   type MesaDto,
+  type MesaEnVivoDto,
+  type MeseroCatalogoItem,
 } from '@floor/shared';
 import {
   cambiarEstadoEspera,
   getListaEspera,
   registrarEspera,
 } from '../api/services/espera.service';
-import { getMesas } from '../api/services/mesas.service';
+import { getMesas, getMesasEnVivo } from '../api/services/mesas.service';
+import { getMeserosCatalogo } from '../api/services/staff.service';
 import { queryKeys } from '../api/queryKeys';
 import { isApiError } from '../api/error';
 import { PermisoSala } from '../auth/permissions';
 import { useSalaAuth } from '../context/SalaAuthContext';
 import { useSalaSocket } from '../hooks/useSalaSocket';
 import { formatTiempoOcupada } from '../components/MesaCard/utils';
+import { OcuparMesaModal } from '../components/OcuparMesaModal';
 import { cn } from '../lib/utils';
 
 export interface ListaEsperaViewProps {
   readonly now?: Date;
   readonly onAsignarMesaDisponible?: (payload: EsperaMesaDisponiblePayload) => void;
+  readonly meserosCatalogo?: readonly MeseroCatalogoItem[];
 }
 
 type FiltroEstadoEspera = 'Activos' | EstadoEspera;
@@ -84,6 +90,130 @@ function formatHoraLlegada(isoString: string): string {
   });
 }
 
+interface EsperaFilaRowProps {
+  readonly item: EsperaDto;
+  readonly posicion: number;
+  readonly ahora: Date;
+  readonly mesaLabel: string | null;
+  readonly canUpdateStatus: boolean;
+  readonly estaProcesando: boolean;
+  readonly onCambiarEstado: (
+    item: EsperaDto,
+    nuevoEstado: EstadoEspera.SENTADO | EstadoEspera.CANCELADO | EstadoEspera.EN_ESPERA,
+  ) => void;
+}
+
+function EsperaFilaRow({
+  item,
+  posicion,
+  ahora,
+  mesaLabel,
+  canUpdateStatus,
+  estaProcesando,
+  onCambiarEstado,
+}: EsperaFilaRowProps): React.JSX.Element {
+  const tiempoEspera = formatTiempoOcupada(item.horaLlegada, ahora) ?? '0 min';
+  const horaLlegadaTexto = formatHoraLlegada(item.horaLlegada);
+  const esActivo =
+    item.estado === EstadoEspera.EN_ESPERA || item.estado === EstadoEspera.NOTIFICADO;
+
+  return (
+    <tr
+      data-testid={`espera-row-${item.esperaId}`}
+      className={cn(
+        'flex flex-col md:table-row p-4 md:p-0 gap-2 md:gap-0 transition-colors',
+        item.estado === EstadoEspera.NOTIFICADO
+          ? 'bg-primary-soft/50 hover:bg-primary-soft'
+          : 'hover:bg-canvas/60',
+      )}
+    >
+      <td className="block md:table-cell md:px-4 md:py-3.5 whitespace-nowrap">
+        <span className="inline-flex items-center justify-center px-2.5 py-1 rounded-control bg-canvas border border-border text-xs font-bold text-ink tabular-nums">
+          #{posicion}
+        </span>
+      </td>
+
+      <td className="block md:table-cell md:px-4 md:py-3.5">
+        <div className="font-semibold text-ink">{item.nombreCliente}</div>
+        <div className="text-xs text-muted inline-flex items-center gap-1 mt-0.5">
+          <Phone className="w-3 h-3 shrink-0" aria-hidden="true" />
+          <span>{item.telefonoContacto}</span>
+        </div>
+      </td>
+
+      <td className="block md:table-cell md:px-4 md:py-3.5 md:text-right tabular-nums">
+        <span className="inline-flex items-center md:justify-end gap-1 text-text font-medium">
+          <Users className="w-3.5 h-3.5 text-muted shrink-0" aria-hidden="true" />
+          <span>
+            {item.cantidadPersonas} {item.cantidadPersonas === 1 ? 'persona' : 'personas'}
+          </span>
+        </span>
+      </td>
+
+      <td className="block md:table-cell md:px-4 md:py-3.5 whitespace-nowrap">
+        <div className="inline-flex items-center gap-1.5 font-medium text-ink tabular-nums">
+          <Clock className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+          <span>{tiempoEspera}</span>
+          <span className="text-xs text-muted">({horaLlegadaTexto})</span>
+        </div>
+      </td>
+
+      <td className="block md:table-cell md:px-4 md:py-3.5">
+        {mesaLabel ? (
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary bg-primary-soft border border-primary/30 px-2.5 py-1 rounded-control">
+            <span>{mesaLabel}</span>
+          </span>
+        ) : (
+          <span className="text-xs text-muted">Sin mesa asignada</span>
+        )}
+      </td>
+
+      <td className="block md:table-cell md:px-4 md:py-3.5 md:text-right">
+        <EstadoEsperaBadge estado={item.estado} />
+      </td>
+
+      <td className="block md:table-cell md:px-4 md:py-3.5">
+        {esActivo && canUpdateStatus ? (
+          <div className="flex flex-wrap md:justify-end gap-2">
+            <button
+              type="button"
+              disabled={estaProcesando}
+              onClick={() => onCambiarEstado(item, EstadoEspera.SENTADO)}
+              className="h-control px-3 bg-primary hover:bg-primary-hover text-white rounded-control text-sm font-medium transition-colors inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              <span>Sentar cliente</span>
+            </button>
+
+            {item.estado === EstadoEspera.NOTIFICADO && (
+              <button
+                type="button"
+                disabled={estaProcesando}
+                onClick={() => onCambiarEstado(item, EstadoEspera.EN_ESPERA)}
+                className="h-control px-3 bg-surface border border-border hover:bg-canvas text-text rounded-control text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                Volver a espera
+              </button>
+            )}
+
+            <button
+              type="button"
+              disabled={estaProcesando}
+              onClick={() => onCambiarEstado(item, EstadoEspera.CANCELADO)}
+              className="h-control px-3 bg-surface border border-border hover:bg-red-50 text-red-700 rounded-control text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              Cancelar espera
+            </button>
+          </div>
+        ) : (
+          <div className="md:text-right">
+            <span className="text-xs text-muted">Sin acciones</span>
+          </div>
+        )}
+      </td>
+    </tr>
+  );
+}
+
 export function EstadoEsperaBadge({
   estado,
 }: {
@@ -107,12 +237,15 @@ export function EstadoEsperaBadge({
 export function ListaEsperaView({
   now: propNow,
   onAsignarMesaDisponible,
+  meserosCatalogo,
 }: ListaEsperaViewProps = {}): React.JSX.Element {
   const { can } = useSalaAuth();
   const canViewEspera = can(PermisoSala.WAITLIST_ENTRIES_VIEW);
   const canViewMesas = can(PermisoSala.TABLES_VIEW);
+  const canOccupy = can(PermisoSala.TABLES_OCCUPY);
   const canCreate = can(PermisoSala.WAITLIST_ENTRIES_CREATE);
   const canUpdateStatus = can(PermisoSala.WAITLIST_ENTRIES_UPDATE_STATUS);
+  const shouldFetchMeseros = meserosCatalogo === undefined && canOccupy;
 
   const id = useId();
   const queryClient = useQueryClient();
@@ -143,6 +276,12 @@ export function ListaEsperaView({
   const [actionError, setActionError] = useState<string | null>(null);
   const [alertaMesaDisponible, setAlertaMesaDisponible] =
     useState<EsperaMesaDisponiblePayload | null>(null);
+  const [asignacionDesdeAlerta, setAsignacionDesdeAlerta] = useState<{
+    mesa: MesaEnVivoDto;
+    alerta: EsperaMesaDisponiblePayload;
+  } | null>(null);
+  const submittingCrearRef = useRef(false);
+  const submittingEstadoRef = useRef(false);
 
   const handleEsperaMesaDisponible = useCallback(
     (payload: EsperaMesaDisponiblePayload) => {
@@ -189,6 +328,31 @@ export function ListaEsperaView({
     queryFn: () => getMesas(),
     enabled: canViewMesas,
   });
+
+  const mesasEnVivoQuery = useQuery({
+    queryKey: queryKeys.mesas.enVivo(),
+    queryFn: () => getMesasEnVivo(),
+    enabled: canViewMesas || canOccupy,
+  });
+
+  const meserosQuery = useQuery({
+    queryKey: queryKeys.staff.meseros(),
+    queryFn: () => getMeserosCatalogo(),
+    enabled: shouldFetchMeseros,
+    staleTime: 60_000,
+  });
+
+  const catalogoMeseros = meserosCatalogo ?? meserosQuery.data ?? [];
+
+  const meserosError = useMemo(() => {
+    if (!shouldFetchMeseros || !meserosQuery.isError) {
+      return null;
+    }
+    if (isApiError(meserosQuery.error) && meserosQuery.error.statusCode === 403) {
+      return 'Tu rol aún no tiene acceso al directorio de meseros en Auth (GET /api/v1/staff).';
+    }
+    return 'No se pudo cargar la lista de meseros desde Auth.';
+  }, [shouldFetchMeseros, meserosQuery.isError, meserosQuery.error]);
 
   const mesasMap = useMemo(() => {
     const map = new Map<string, MesaDto>();
@@ -262,6 +426,9 @@ export function ListaEsperaView({
         setFormApiError('No se pudo registrar al cliente en la lista de espera.');
       }
     },
+    onSettled: () => {
+      submittingCrearRef.current = false;
+    },
   });
 
   const estadoMutation = useMutation({
@@ -296,10 +463,14 @@ export function ListaEsperaView({
         setActionError('No se pudo actualizar el estado del turno en espera.');
       }
     },
+    onSettled: () => {
+      submittingEstadoRef.current = false;
+    },
   });
 
   const handleSubmitRegistro = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (crearMutation.isPending || submittingCrearRef.current) return;
     setNotice(null);
     setFormApiError(null);
 
@@ -323,6 +494,7 @@ export function ListaEsperaView({
     }
 
     setFormErrors({});
+    submittingCrearRef.current = true;
     crearMutation.mutate(parsed.data);
   };
 
@@ -330,8 +502,10 @@ export function ListaEsperaView({
     item: EsperaDto,
     nuevoEstado: EstadoEspera.SENTADO | EstadoEspera.CANCELADO | EstadoEspera.EN_ESPERA,
   ) => {
+    if (estadoMutation.isPending || submittingEstadoRef.current) return;
     setNotice(null);
     setActionError(null);
+    submittingEstadoRef.current = true;
     estadoMutation.mutate({ esperaId: item.esperaId, estado: nuevoEstado });
   };
 
@@ -340,9 +514,28 @@ export function ListaEsperaView({
     setNotice(null);
     setActionError(null);
     onAsignarMesaDisponible?.(alertaMesaDisponible);
-    estadoMutation.mutate({
-      esperaId: alertaMesaDisponible.esperaId,
-      estado: EstadoEspera.SENTADO,
+
+    // HALL-25 (Decisión D4): abrir flujo real de ocupación (POST /mesas/:id/ocupar)
+    // preseleccionando mesa, turno de lista de espera y comensales según SPEC §4.3.
+    const mesaObjetivo = (mesasEnVivoQuery.data ?? []).find(
+      (mesa) => mesa.mesaId === alertaMesaDisponible.mesaId,
+    );
+    if (!mesaObjetivo) {
+      setActionError(
+        'No se encontró la mesa disponible en el plano en vivo. Recarga e inténtalo de nuevo.',
+      );
+      return;
+    }
+    if (mesaObjetivo.estadoFisico !== EstadoMesa.LIBRE) {
+      setActionError(
+        `La Mesa ${mesaObjetivo.numeroMesa} ya no está disponible (estado actual: ${mesaObjetivo.estadoFisico}).`,
+      );
+      return;
+    }
+
+    setAsignacionDesdeAlerta({
+      mesa: mesaObjetivo,
+      alerta: alertaMesaDisponible,
     });
   };
 
@@ -366,7 +559,7 @@ export function ListaEsperaView({
             type="button"
             aria-label="Cerrar mensaje de confirmación"
             onClick={() => setNotice(null)}
-            className="h-8 w-8 rounded-control inline-flex items-center justify-center text-emerald-700 hover:bg-emerald-100 focus-visible:ring-2 focus-visible:ring-primary"
+            className="h-control w-10 rounded-control inline-flex items-center justify-center text-emerald-700 hover:bg-emerald-100 focus-visible:ring-2 focus-visible:ring-primary"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -389,7 +582,7 @@ export function ListaEsperaView({
             type="button"
             aria-label="Cerrar mensaje de error"
             onClick={() => setActionError(null)}
-            className="h-8 w-8 rounded-control inline-flex items-center justify-center text-red-700 hover:bg-red-100 focus-visible:ring-2 focus-visible:ring-primary"
+            className="h-control w-10 rounded-control inline-flex items-center justify-center text-red-700 hover:bg-red-100 focus-visible:ring-2 focus-visible:ring-primary"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -423,11 +616,11 @@ export function ListaEsperaView({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {canUpdateStatus && (
+            {canOccupy && (
               <button
                 type="button"
                 data-testid="btn-asignar-mesa-alerta"
-                disabled={estadoMutation.isPending}
+                disabled={mesasEnVivoQuery.isLoading}
                 onClick={handleAsignarDesdeAlerta}
                 className="h-control px-4 bg-primary hover:bg-primary-hover text-white text-sm font-medium rounded-control transition-colors inline-flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-primary"
               >
@@ -683,7 +876,7 @@ export function ListaEsperaView({
                     tabRefs.current[next]?.focus();
                   }}
                   className={cn(
-                    'pb-3 pt-1 text-sm transition-colors whitespace-nowrap border-b-2 font-medium focus-visible:ring-2 focus-visible:ring-primary',
+                    'min-h-control px-1 inline-flex items-center text-sm transition-colors whitespace-nowrap border-b-2 font-medium focus-visible:ring-2 focus-visible:ring-primary',
                     isActive
                       ? 'text-primary border-primary font-semibold'
                       : 'text-muted hover:text-ink border-transparent',
@@ -799,118 +992,45 @@ export function ListaEsperaView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-border block md:table-row-group">
-                {colaOrdenada.map((item, idx) => {
-                  const tiempoEspera = formatTiempoOcupada(item.horaLlegada, ahora) ?? '0 min';
-                  const horaLlegadaTexto = formatHoraLlegada(item.horaLlegada);
-                  const mesaLabel = formatMesaLabel(item.idMesaAsignada);
-                  const esActivo =
-                    item.estado === EstadoEspera.EN_ESPERA ||
-                    item.estado === EstadoEspera.NOTIFICADO;
-                  const estaProcesando = pendingEsperaId === item.esperaId;
-
-                  return (
-                    <tr
-                      key={item.esperaId}
-                      data-testid={`espera-row-${item.esperaId}`}
-                      className={cn(
-                        'flex flex-col md:table-row p-4 md:p-0 gap-2 md:gap-0 transition-colors',
-                        item.estado === EstadoEspera.NOTIFICADO
-                          ? 'bg-primary-soft/50 hover:bg-primary-soft'
-                          : 'hover:bg-canvas/60',
-                      )}
-                    >
-                      <td className="block md:table-cell md:px-4 md:py-3.5 whitespace-nowrap">
-                        <span className="inline-flex items-center justify-center px-2.5 py-1 rounded-control bg-canvas border border-border text-xs font-bold text-ink tabular-nums">
-                          #{idx + 1}
-                        </span>
-                      </td>
-
-                      <td className="block md:table-cell md:px-4 md:py-3.5">
-                        <div className="font-semibold text-ink">{item.nombreCliente}</div>
-                        <div className="text-xs text-muted inline-flex items-center gap-1 mt-0.5">
-                          <Phone className="w-3 h-3 shrink-0" aria-hidden="true" />
-                          <span>{item.telefonoContacto}</span>
-                        </div>
-                      </td>
-
-                      <td className="block md:table-cell md:px-4 md:py-3.5 md:text-right tabular-nums">
-                        <span className="inline-flex items-center md:justify-end gap-1 text-text font-medium">
-                          <Users className="w-3.5 h-3.5 text-muted shrink-0" aria-hidden="true" />
-                          <span>
-                            {item.cantidadPersonas}{' '}
-                            {item.cantidadPersonas === 1 ? 'persona' : 'personas'}
-                          </span>
-                        </span>
-                      </td>
-
-                      <td className="block md:table-cell md:px-4 md:py-3.5 whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1.5 font-medium text-ink tabular-nums">
-                          <Clock className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
-                          <span>{tiempoEspera}</span>
-                          <span className="text-xs text-muted">({horaLlegadaTexto})</span>
-                        </div>
-                      </td>
-
-                      <td className="block md:table-cell md:px-4 md:py-3.5">
-                        {mesaLabel ? (
-                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary bg-primary-soft border border-primary/30 px-2.5 py-1 rounded-control">
-                            <span>{mesaLabel}</span>
-                          </span>
-                        ) : (
-                          <span className="text-xs text-muted">Sin mesa asignada</span>
-                        )}
-                      </td>
-
-                      <td className="block md:table-cell md:px-4 md:py-3.5 md:text-right">
-                        <EstadoEsperaBadge estado={item.estado} />
-                      </td>
-
-                      <td className="block md:table-cell md:px-4 md:py-3.5">
-                        {esActivo && canUpdateStatus ? (
-                          <div className="flex flex-wrap md:justify-end gap-2">
-                            <button
-                              type="button"
-                              disabled={estaProcesando}
-                              onClick={() => handleCambiarEstado(item, EstadoEspera.SENTADO)}
-                              className="h-control px-3 bg-primary hover:bg-primary-hover text-white rounded-control text-sm font-medium transition-colors inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-primary"
-                            >
-                              <span>Sentar cliente</span>
-                            </button>
-
-                            {item.estado === EstadoEspera.NOTIFICADO && (
-                              <button
-                                type="button"
-                                disabled={estaProcesando}
-                                onClick={() => handleCambiarEstado(item, EstadoEspera.EN_ESPERA)}
-                                className="h-control px-3 bg-surface border border-border hover:bg-canvas text-text rounded-control text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-primary"
-                              >
-                                Volver a espera
-                              </button>
-                            )}
-
-                            <button
-                              type="button"
-                              disabled={estaProcesando}
-                              onClick={() => handleCambiarEstado(item, EstadoEspera.CANCELADO)}
-                              className="h-control px-3 bg-surface border border-border hover:bg-red-50 text-red-700 rounded-control text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-primary"
-                            >
-                              Cancelar espera
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="md:text-right">
-                            <span className="text-xs text-muted">Sin acciones</span>
-                          </div>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
+                {colaOrdenada.map((item, idx) => (
+                  <EsperaFilaRow
+                    key={item.esperaId}
+                    item={item}
+                    posicion={idx + 1}
+                    ahora={ahora}
+                    mesaLabel={formatMesaLabel(item.idMesaAsignada)}
+                    canUpdateStatus={canUpdateStatus}
+                    estaProcesando={pendingEsperaId === item.esperaId}
+                    onCambiarEstado={handleCambiarEstado}
+                  />
+                ))}
               </tbody>
             </table>
           </div>
         )}
       </div>
+      {canOccupy && (
+        <OcuparMesaModal
+          mesa={asignacionDesdeAlerta?.mesa ?? null}
+          isOpen={Boolean(asignacionDesdeAlerta)}
+          onClose={() => setAsignacionDesdeAlerta(null)}
+          meserosCatalogo={catalogoMeseros}
+          meserosError={meserosError}
+          initialEsperaId={asignacionDesdeAlerta?.alerta.esperaId}
+          initialComensales={asignacionDesdeAlerta?.alerta.cliente.cantidadPersonas}
+          onSuccess={() => {
+            const clienteNombre = asignacionDesdeAlerta?.alerta.cliente.nombre;
+            const numeroMesa = asignacionDesdeAlerta?.mesa.numeroMesa;
+            setAlertaMesaDisponible(null);
+            setAsignacionDesdeAlerta(null);
+            if (clienteNombre && numeroMesa !== undefined) {
+              setNotice(
+                `Mesa ${numeroMesa} ocupada y turno de "${clienteNombre}" marcado como Sentado.`,
+              );
+            }
+          }}
+        />
+      )}
     </section>
   );
 }

@@ -32,8 +32,9 @@ export class MesaEstadoController {
   actualizarEstado(
     @Param(new ZodValidationPipe(mesaParamSchema)) params: MesaParamDto,
     @Body(new ZodValidationPipe(actualizarEstadoMesaSchema)) cuerpo: ActualizarEstadoMesaRequestDto,
+    @Headers('x-correlation-id') correlationId?: string,
   ): Promise<ActualizarEstadoMesaResponseDto> {
-    return this.servicio.actualizarEstado(params.mesaId, cuerpo);
+    return this.servicio.actualizarEstado(params.mesaId, cuerpo, correlationId);
   }
 
   @Post(':mesaId/ocupar')

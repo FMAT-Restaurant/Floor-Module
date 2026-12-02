@@ -1,4 +1,4 @@
-import React, { useId, useState } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, AlertTriangle, Loader2 } from 'lucide-react';
 import type { CrearUnionResponseDto, MesaEnVivoDto, MeseroCatalogoItem } from '@floor/shared';
@@ -34,7 +34,13 @@ const primaryClass =
 const fieldClass =
   'h-control w-full px-3 border border-border bg-surface text-sm rounded-control focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50';
 
-function traducirError(error: unknown): PanelError {
+function extraerVentanaMinutos(details: unknown): number | null {
+  if (!details || typeof details !== 'object') return null;
+  const raw = (details as Record<string, unknown>).ventanaMinutos;
+  return typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : null;
+}
+
+function traducirError(error: unknown, ventanaDefault = 30): PanelError {
   if (!isApiError(error)) {
     return { mensaje: 'No se pudo crear la unión. Revisa tu conexión e inténtalo de nuevo.' };
   }
@@ -48,12 +54,13 @@ function traducirError(error: unknown): PanelError {
       };
     case 'MESA_EN_UNION':
       return { mensaje: 'Alguna de las mesas seleccionadas ya pertenece a otra unión.' };
-    case 'RESERVA_PROXIMA_PRESENTE':
+    case 'RESERVA_PROXIMA_PRESENTE': {
+      const ventana = extraerVentanaMinutos(error.details) ?? ventanaDefault;
       return {
-        mensaje:
-          'Una o más mesas tienen una reserva próxima (menos de 30 min). Puedes unirlas de todos modos.',
+        mensaje: `Una o más mesas tienen una reserva próxima (menos de ${ventana} min). Puedes unirlas de todos modos.`,
         advertencia: 'reserva',
       };
+    }
     case 'SOBRECUPO_DETECTADO':
       return {
         mensaje: 'El número de comensales supera el aforo total de las mesas unidas.',
@@ -80,6 +87,7 @@ export function UnirMesasPanel({
   const [comensalesInput, setComensalesInput] = useState<string | null>(null);
   const [forzar, setForzar] = useState<ForzarFlags>(SIN_FLAGS);
   const [error, setError] = useState<PanelError | null>(null);
+  const submittingRef = useRef(false);
 
   const meserosActivos = meserosCatalogo.filter((mesero) => mesero.activo);
   const aforoTotal = calcularAforoTotal(mesas);
@@ -104,14 +112,21 @@ export function UnirMesasPanel({
       onSuccess(response, mesas);
     },
     onError: (err) => {
-      setError(traducirError(err));
+      const ventanaMesas =
+        mesas.find((m) => typeof m.ventanaReservaProximaMinutos === 'number')
+          ?.ventanaReservaProximaMinutos ?? 30;
+      setError(traducirError(err, ventanaMesas));
+    },
+    onSettled: () => {
+      submittingRef.current = false;
     },
   });
 
   const pending = unionMutation.isPending;
 
   const enviar = (flags: ForzarFlags) => {
-    if (!puedeUnir || pending) return;
+    if (!puedeUnir || pending || submittingRef.current) return;
+    submittingRef.current = true;
     setError(null);
     setForzar(flags);
     unionMutation.mutate(flags);

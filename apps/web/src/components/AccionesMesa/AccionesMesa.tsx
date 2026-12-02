@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, Loader2, LogOut, UserRound } from 'lucide-react';
 import { EstadoMesa, type MesaEnVivoDto, type MeseroCatalogoItem } from '@floor/shared';
@@ -36,6 +36,7 @@ export function AccionesMesa({ mesa, meserosCatalogo, meserosError = null }: Acc
   const [meseroId, setMeseroId] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const submittingRef = useRef(false);
   const meserosActivos = meserosCatalogo.filter((mesero) => mesero.activo);
 
   const estadoMutation = useMutation({
@@ -59,6 +60,9 @@ export function AccionesMesa({ mesa, meserosCatalogo, meserosError = null }: Acc
         void queryClient.invalidateQueries({ queryKey: queryKeys.mesas.all });
       }
     },
+    onSettled: () => {
+      submittingRef.current = false;
+    },
   });
 
   const meseroMutation = useMutation({
@@ -70,6 +74,9 @@ export function AccionesMesa({ mesa, meserosCatalogo, meserosError = null }: Acc
     },
     onError: (failure) => {
       setError(mutationError(failure, 'No se pudo asignar el mesero'));
+    },
+    onSettled: () => {
+      submittingRef.current = false;
     },
   });
 
@@ -103,8 +110,12 @@ export function AccionesMesa({ mesa, meserosCatalogo, meserosError = null }: Acc
           onClick={(event) => {
             event.currentTarget.focus();
             clearFeedback();
-            if (esSalida) setModal('salida');
-            else estadoMutation.mutate(EstadoMesa.LIBRE);
+            if (esSalida) {
+              setModal('salida');
+            } else if (!submittingRef.current && !pending) {
+              submittingRef.current = true;
+              estadoMutation.mutate(EstadoMesa.LIBRE);
+            }
           }}
         >
           {estadoMutation.isPending ? (
@@ -173,11 +184,13 @@ export function AccionesMesa({ mesa, meserosCatalogo, meserosError = null }: Acc
             className="mt-4 space-y-4"
             onSubmit={(event) => {
               event.preventDefault();
-              if (pending) return;
+              if (pending || submittingRef.current) return;
               setError(null);
               if (modal === 'salida' && puedeCambiarEstado && esSalida) {
+                submittingRef.current = true;
                 estadoMutation.mutate(EstadoMesa.LIMPIEZA_PENDIENTE);
               } else if (modal === 'mesero' && puedeAsignar) {
+                submittingRef.current = true;
                 meseroMutation.mutate(meseroId);
               }
             }}

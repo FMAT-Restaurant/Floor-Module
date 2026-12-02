@@ -169,7 +169,7 @@ describe('MesasRepository.transicionarEstado y ocuparMesa (RN-01, RN-04, RN-06, 
     expect(await repoVacio.ocuparMesa(MESA_ID, ahora)).toBe(true);
   });
 
-  it('tieneReservaProxima cubre resultado vacío en $queryRaw y fallbacks a reserva.findFirst, reserva.count y false', async () => {
+  it('HALL-07: buscarReservaProxima solo usa $queryRaw con ventana temporal y nunca recurre a fallbacks sin filtro [desde, hasta]', async () => {
     const desde = new Date('2030-01-15T12:00:00.000Z');
     const hasta = new Date('2030-01-15T12:30:00.000Z');
 
@@ -182,38 +182,18 @@ describe('MesasRepository.transicionarEstado y ocuparMesa (RN-01, RN-04, RN-06, 
     expect(await repoQueryRawVacio.tieneReservaProxima(MESA_ID, desde, hasta)).toBe(false);
     expect(await repoQueryRawVacio.tieneReservaProxima(MESA_ID, desde, hasta)).toBe(false);
 
-    const count = jest.fn().mockResolvedValueOnce(1).mockResolvedValueOnce(0);
-    const repoConCount = new MesasRepository({
-      reserva: { count },
+    const findFirst = jest.fn();
+    const count = jest.fn();
+    const repoSinQueryRaw = new MesasRepository({
+      reserva: { findFirst, count },
     } as unknown as PrismaService);
-    expect(await repoConCount.tieneReservaProxima(MESA_ID, desde, hasta, RESERVA_ID)).toBe(true);
-    expect(await repoConCount.tieneReservaProxima(MESA_ID, desde, hasta)).toBe(false);
-
-    const findFirst = jest
-      .fn()
-      .mockResolvedValueOnce({
-        id: 'r1',
-        nombreContacto: 'Cliente',
-        horaInicio: new Date('1970-01-01T14:30:00.000Z'),
-        cantidadPersonas: 2,
-      })
-      .mockResolvedValueOnce({ id: 'r2' })
-      .mockResolvedValueOnce(null);
-    const repoConFindFirst = new MesasRepository({
-      reserva: { findFirst },
-    } as unknown as PrismaService);
-    expect(await repoConFindFirst.tieneReservaProxima(MESA_ID, desde, hasta, RESERVA_ID)).toBe(
-      true,
-    );
-    expect(await repoConFindFirst.tieneReservaProxima(MESA_ID, desde, hasta)).toBe(true);
-    expect(await repoConFindFirst.tieneReservaProxima(MESA_ID, desde, hasta)).toBe(false);
-
-    const repoSinMetodos = new MesasRepository({} as unknown as PrismaService);
-    expect(await repoSinMetodos.tieneReservaProxima(MESA_ID, desde, hasta)).toBe(false);
+    expect(await repoSinQueryRaw.tieneReservaProxima(MESA_ID, desde, hasta)).toBe(false);
+    expect(findFirst).not.toHaveBeenCalled();
+    expect(count).not.toHaveBeenCalled();
 
     // registrarEventoOutbox cuando outboxEvento no existe en prisma
     await expect(
-      repoSinMetodos.registrarEventoOutbox({
+      repoSinQueryRaw.registrarEventoOutbox({
         routingKey: EVENT_TOPICS.DINING_SESSION_INICIADA,
         payload: {},
         correlationId: 'c1',

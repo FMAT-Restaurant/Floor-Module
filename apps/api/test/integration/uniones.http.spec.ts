@@ -6,6 +6,7 @@ import { AppModule } from '../../src/app.module';
 import { configurarApp, PREFIJO_GLOBAL } from '../../src/app.setup';
 import { Reloj } from '../../src/common/reloj/reloj';
 import { OutboxService } from '../../src/events/outbox.service';
+import { cabecerasGatewayIntegracion, configurarSecretosIntegracion } from './auth-test.helper';
 
 /**
  * BE-009 · POST /mesas/uniones, POST /mesas/uniones/{unionId}/liberar y GET /mesas/uniones
@@ -40,13 +41,13 @@ async function peticion<T = Json>(
 ): Promise<{ status: number; cuerpo: T }> {
   const respuesta = await fetch(`${baseUrl}${ruta}`, {
     method: metodo,
-    headers: {
+    headers: cabecerasGatewayIntegracion({
       'content-type': 'application/json',
       'x-user-id': USUARIO,
       'x-staff-id': 'HOST-01',
       'x-user-roles': roles,
       'x-user-permissions': PERMISOS_POR_ROL[roles] ?? '',
-    },
+    }),
     body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
   });
   const texto = await respuesta.text();
@@ -84,6 +85,7 @@ async function instantaneaBd() {
 
 describe('Uniones de mesas (BE-009 · F3)', () => {
   beforeAll(async () => {
+    configurarSecretosIntegracion();
     const modulo = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(Reloj)
       .useValue({ ahora: () => AHORA_FIJO })

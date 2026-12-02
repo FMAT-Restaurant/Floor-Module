@@ -64,6 +64,17 @@ describe('traducirErrorPrisma (SPEC §9)', () => {
     expect(resultado?.getResponse()).toMatchObject({ code: CODIGO_ERROR.VALIDACION });
   });
 
+  it('HALL-06: error PostgreSQL 22021 (byte nulo 0x00) en PrismaClientUnknownRequestError → 400 VALIDACION', () => {
+    const error = new Prisma.PrismaClientUnknownRequestError(
+      'Error occurred during query execution: ConnectorError(PostgreSQL error 22021: invalid byte sequence for encoding "UTF8": 0x00)',
+      { clientVersion: CLIENT_VERSION },
+    );
+
+    const resultado = traducirErrorPrisma(error);
+    expect(resultado?.getStatus()).toBe(400);
+    expect(resultado?.getResponse()).toMatchObject({ code: CODIGO_ERROR.VALIDACION });
+  });
+
   it('no traduce errores que no son de Prisma', () => {
     expect(traducirErrorPrisma(new Error('numero_mesa'))).toBeNull();
     expect(traducirErrorPrisma('texto')).toBeNull();

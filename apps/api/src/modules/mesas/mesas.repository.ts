@@ -184,9 +184,9 @@ export class MesasRepository {
   }
 
   /**
-   * BE-006 · IMP-02 · RN-05 · RN-08: busca la reserva Confirmada próxima en [desde, hasta]
-   * excluyendo opcionalmente `excluirReservaId` (cuando los propios titulares ocupan la mesa)
-   * y devuelve sus datos para enriquecer `details` del 409 RESERVA_PROXIMA_PRESENTE.
+   * BE-006 / HALL-07 · IMP-02 · RN-05 · RN-08: busca la reserva Confirmada próxima en `[desde, hasta]`
+   * excluyendo opcionalmente `excluirReservaId` (cuando los propios titulares ocupan la mesa).
+   * Consulta siempre la ventana temporal mediante SQL parametrizado sobre `rango` (`tstzrange`).
    */
   async buscarReservaProxima(
     mesaId: string,
@@ -194,85 +194,66 @@ export class MesasRepository {
     hasta: Date,
     excluirReservaId?: string,
   ): Promise<ReservaProximaConflicto | null> {
-    if (typeof this.prisma.$queryRaw === 'function') {
-      const filas = await this.prisma.$queryRaw<
-        Array<{
+    if (typeof this.prisma.$queryRaw !== 'function') {
+      return null;
+    }
+
+    const filas = await this.prisma.$queryRaw<
+      Array<{
+        reservaId?: string;
+        nombreContacto?: string;
+        horaInicio?: string | Date;
+        cantidadPersonas?: number;
+        total?: number;
+      }>
+    >`
+      SELECT
+        "id_reserva" AS "reservaId",
+        "nombre_contacto" AS "nombreContacto",
+        TO_CHAR("hora_inicio", 'HH24:MI') AS "horaInicio",
+        "cantidad_personas"::int AS "cantidadPersonas"
+      FROM "Reserva"
+      WHERE "id_mesa" = ${mesaId}::uuid
+        AND "estado" = 'Confirmada'::"EstadoReserva"
+        AND (${excluirReservaId ?? null}::uuid IS NULL OR "id_reserva" <> ${excluirReservaId ?? null}::uuid)
+        AND lower("rango") >= ${desde.toISOString()}::timestamptz
+        AND lower("rango") <= ${hasta.toISOString()}::timestamptz
+      ORDER BY lower("rango") ASC
+      LIMIT 1`;
+
+    return this.mapearConflictoReservaProxima(filas[0]);
+  }
+
+  private mapearConflictoReservaProxima(
+    primera:
+      | {
           reservaId?: string;
           nombreContacto?: string;
           horaInicio?: string | Date;
           cantidadPersonas?: number;
           total?: number;
-        }>
-      >`
-        SELECT
-          "id_reserva" AS "reservaId",
-          "nombre_contacto" AS "nombreContacto",
-          TO_CHAR("hora_inicio", 'HH24:MI') AS "horaInicio",
-          "cantidad_personas"::int AS "cantidadPersonas"
-        FROM "Reserva"
-        WHERE "id_mesa" = ${mesaId}::uuid
-          AND "estado" = 'Confirmada'::"EstadoReserva"
-          AND (${excluirReservaId ?? null}::uuid IS NULL OR "id_reserva" <> ${excluirReservaId ?? null}::uuid)
-          AND lower("rango") >= ${desde.toISOString()}::timestamptz
-          AND lower("rango") <= ${hasta.toISOString()}::timestamptz
-        ORDER BY lower("rango") ASC
-        LIMIT 1`;
-
-      const primera = filas[0];
-      if (!primera) {
-        return null;
-      }
-      if (typeof primera.reservaId === 'string') {
-        return {
-          reservaId: primera.reservaId,
-          nombreContacto: primera.nombreContacto ?? '',
-          horaInicio: formatearHora(primera.horaInicio),
-          cantidadPersonas: Number(primera.cantidadPersonas ?? 0),
-        };
-      }
-      if ((primera.total ?? 0) > 0) {
-        return {
-          reservaId: '',
-          nombreContacto: '',
-          horaInicio: '',
-          cantidadPersonas: 0,
-        };
-      }
+        }
+      | undefined,
+  ): ReservaProximaConflicto | null {
+    if (!primera) {
       return null;
     }
-
-    if (typeof this.prisma.reserva?.findFirst === 'function') {
-      const reserva = await this.prisma.reserva.findFirst({
-        where: {
-          mesaId,
-          estado: 'Confirmada',
-          ...(excluirReservaId ? { id: { not: excluirReservaId } } : {}),
-        },
-      });
-      if (!reserva) {
-        return null;
-      }
+    if (typeof primera.reservaId === 'string') {
       return {
-        reservaId: reserva.id,
-        nombreContacto: reserva.nombreContacto ?? '',
-        horaInicio: formatearHora(reserva.horaInicio),
-        cantidadPersonas: Number(reserva.cantidadPersonas ?? 0),
+        reservaId: primera.reservaId,
+        nombreContacto: primera.nombreContacto ?? '',
+        horaInicio: formatearHora(primera.horaInicio),
+        cantidadPersonas: Number(primera.cantidadPersonas ?? 0),
       };
     }
-
-    if (typeof this.prisma.reserva?.count === 'function') {
-      const total = await this.prisma.reserva.count({
-        where: {
-          mesaId,
-          estado: 'Confirmada',
-          ...(excluirReservaId ? { id: { not: excluirReservaId } } : {}),
-        },
-      });
-      return total > 0
-        ? { reservaId: '', nombreContacto: '', horaInicio: '', cantidadPersonas: 0 }
-        : null;
+    if ((primera.total ?? 0) > 0) {
+      return {
+        reservaId: '',
+        nombreContacto: '',
+        horaInicio: '',
+        cantidadPersonas: 0,
+      };
     }
-
     return null;
   }
 

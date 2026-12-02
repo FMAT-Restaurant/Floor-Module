@@ -35,6 +35,18 @@ import {
 import { ReservasRepository } from './reservas.repository';
 
 const MS_POR_MINUTO = 60_000;
+const TOLERANCIA_NO_SHOW_POR_DEFECTO_MIN = 15;
+
+/**
+ * HALL-14 / RN-11: interpreta `RESERVA_NO_SHOW_TOLERANCIA_MINUTOS` (entero >= 0, default 15).
+ */
+export function resolverToleranciaNoShowMinutos(valor: string | undefined): number {
+  if (valor === undefined || valor.trim() === '') {
+    return TOLERANCIA_NO_SHOW_POR_DEFECTO_MIN;
+  }
+  const numero = Number(valor);
+  return Number.isInteger(numero) && numero >= 0 ? numero : TOLERANCIA_NO_SHOW_POR_DEFECTO_MIN;
+}
 
 export type ConsultarDisponibilidadEntrada = Partial<ConsultarDisponibilidadQueryDto> & {
   fecha: string;
@@ -276,17 +288,19 @@ export class ReservasService {
    * `EVENT_TOPICS.RESERVA_PROXIMA_ALERTA` (`sala.reserva.proxima_alerta`) garantizando idempotencia.
    */
   async procesarAlertasProximas(): Promise<number> {
-    const ahora = obtenerAhoraRestaurante(this.reloj);
+    const ahoraRestaurante = obtenerAhoraRestaurante(this.reloj);
+    // HALL-17e: el timestamp del evento siempre debe reflejar UTC real, no la hora pared con sufijo Z
+    const ahoraUtcIso = this.reloj.ahora().toISOString();
     const ventanaMinutos = resolverVentanaMinutos(process.env.RESERVA_PROXIMA_VENTANA_MINUTOS);
-    const limite = new Date(ahora.getTime() + ventanaMinutos * MS_POR_MINUTO);
+    const limite = new Date(ahoraRestaurante.getTime() + ventanaMinutos * MS_POR_MINUTO);
 
-    const candidatas = await this.repositorio.listarParaAlertas(ahora, limite);
+    const candidatas = await this.repositorio.listarParaAlertas(ahoraRestaurante, limite);
     const reservasProximas = candidatas.filter((reserva) => {
       if (reserva.estado !== EstadoReserva.CONFIRMADA || reserva.alertaEmitida) {
         return false;
       }
       const inicio = new Date(`${reserva.fecha}T${reserva.horaInicio}:00.000Z`);
-      return inicio.getTime() >= ahora.getTime() && inicio.getTime() <= limite.getTime();
+      return inicio.getTime() >= ahoraRestaurante.getTime() && inicio.getTime() <= limite.getTime();
     });
 
     let emitidas = 0;
@@ -296,7 +310,7 @@ export class ReservasService {
         const inicio = new Date(`${reserva.fecha}T${reserva.horaInicio}:00.000Z`);
         const minutosRestantes = Math.max(
           0,
-          Math.round((inicio.getTime() - ahora.getTime()) / MS_POR_MINUTO),
+          Math.round((inicio.getTime() - ahoraRestaurante.getTime()) / MS_POR_MINUTO),
         );
         const payload: ReservaProximaAlertaPayload = {
           reservaId: reserva.id,
@@ -304,7 +318,7 @@ export class ReservasService {
           nombreContacto: reserva.nombreContacto,
           horaInicio: reserva.horaInicio,
           minutosRestantes,
-          timestamp: ahora.toISOString(),
+          timestamp: ahoraUtcIso,
         };
 
         const seEmitio = await this.repositorio.enTransaccion(async (repo, tx) => {
@@ -339,8 +353,9 @@ export class ReservasService {
   }
 
   /**
-   * BE-008 · RF-017b · RN-11 · SPEC §5.4: marca una reserva `Confirmada` como `No-show`
-   * liberando la franja horaria gracias a la restricción parcial `WHERE (estado = 'Confirmada')`.
+   * BE-008 / HALL-14 · RF-017b · RN-11 · SPEC §5.4: marca una reserva `Confirmada` como `No-show`
+   * validando en servidor que haya transcurrido la tolerancia de llegada (`RESERVA_NO_SHOW_TOLERANCIA_MINUTOS`,
+   * default 15 min) tras `horaInicio`.
    */
   async marcarComoNoShow(reservaId: string): Promise<ReservaDto> {
     try {
@@ -351,6 +366,31 @@ export class ReservasService {
         }
         if (!esEstadoModificable(reserva.estado)) {
           throw reservaNoModificable(reserva.id, reserva.estado);
+        }
+
+        const toleranciaMinutos = resolverToleranciaNoShowMinutos(
+          process.env.RESERVA_NO_SHOW_TOLERANCIA_MINUTOS,
+        );
+        const inicio = construirTstzRange(
+          reserva.fecha,
+          reserva.horaInicio,
+          reserva.horaFin,
+        ).inicio;
+        const ahoraRestaurante = obtenerAhoraRestaurante(this.reloj);
+        const umbralNoShowMs = inicio.getTime() + toleranciaMinutos * MS_POR_MINUTO;
+
+        if (ahoraRestaurante.getTime() < umbralNoShowMs) {
+          throw new DomainException(
+            HttpStatus.CONFLICT,
+            CODIGO_ERROR.TRANSICION_INVALIDA,
+            `Solo se puede registrar No-show tras transcurrir ${toleranciaMinutos} minutos desde la hora de inicio`,
+            {
+              reservaId: reserva.id,
+              fecha: reserva.fecha,
+              horaInicio: reserva.horaInicio,
+              toleranciaMinutos,
+            },
+          );
         }
 
         const noShow = await repo.actualizarEstado(reserva.id, EstadoReserva.NO_SHOW);

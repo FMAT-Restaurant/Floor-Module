@@ -45,7 +45,7 @@ function crearContextoPermisos(opciones: {
   return { context, reflector };
 }
 
-describe('PermissionsGuard (PBAC estricto para Kong + Auth-Backend)', () => {
+describe('PermissionsGuard (PBAC estricto · HALL-04 · HALL-16)', () => {
   it('permite el acceso cuando el endpoint está marcado como @Public()', () => {
     const { context, reflector } = crearContextoPermisos({
       esPublico: true,
@@ -82,8 +82,14 @@ describe('PermissionsGuard (PBAC estricto para Kong + Auth-Backend)', () => {
     ).toThrow(DomainException);
   });
 
-  it('otorga bypass total cuando permissions incluye * o el rol es ADMINISTRADOR o ADMIN', () => {
+  it('otorga bypass total cuando userType es ADMIN, permissions incluye * o el rol es ADMINISTRADOR/ADMIN (HALL-04)', () => {
     const casos: AuthenticatedUser[] = [
+      {
+        userId: 'e1000000-0000-4000-8000-000000000000',
+        userType: 'ADMIN',
+        roles: [],
+        permissions: [],
+      },
       {
         userId: 'e1000000-0000-4000-8000-000000000001',
         roles: [ROL.HOST],
@@ -128,17 +134,33 @@ describe('PermissionsGuard (PBAC estricto para Kong + Auth-Backend)', () => {
     expect(guard.canActivate(context)).toBe(true);
   });
 
-  it('hace fallback a las cabeceras x-user-roles y x-user-permissions cuando request.user no existe', () => {
-    const { context, reflector } = crearContextoPermisos({
+  it('NO hace fallback a cabeceras crudas x-user-roles / x-user-permissions cuando request.user falta o tiene permisos vacíos (HALL-16)', () => {
+    const sinUsuario = crearContextoPermisos({
       permisosRequeridos: [PermisoSala.RESERVATIONS_CREATE],
       headers: {
-        'x-user-roles': 'HOST',
-        'x-user-permissions': 'sala:tables:view, sala:reservations:create',
+        'x-user-roles': 'ADMINISTRADOR',
+        'x-user-permissions': '*',
       },
     });
-    const guard = new PermissionsGuard(reflector);
+    const usuarioSinPermisos = crearContextoPermisos({
+      permisosRequeridos: [PermisoSala.TABLES_CREATE],
+      user: {
+        userId: 'b1000000-0000-4000-8000-000000000001',
+        roles: [ROL.MESERO],
+        permissions: [],
+      },
+      headers: {
+        'x-user-roles': 'ADMINISTRADOR',
+        'x-user-permissions': '*',
+      },
+    });
 
-    expect(guard.canActivate(context)).toBe(true);
+    expect(() =>
+      new PermissionsGuard(sinUsuario.reflector).canActivate(sinUsuario.context),
+    ).toThrow(DomainException);
+    expect(() =>
+      new PermissionsGuard(usuarioSinPermisos.reflector).canActivate(usuarioSinPermisos.context),
+    ).toThrow(DomainException);
   });
 
   it('rechaza con 403 NO_AUTORIZADO si un MESERO o rol sin permiso sala:* intenta acceder a un endpoint', () => {

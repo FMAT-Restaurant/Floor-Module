@@ -335,4 +335,24 @@ describe('PlanoSalaView Component', () => {
       await screen.findByText('No se pudo cargar la lista de meseros desde Auth.'),
     ).toBeInTheDocument();
   });
+
+  it('UX H-02 y H-04: pestañas de zona tienen min-h-control (40px) y cuadrícula usa 2 columnas en tablet', async () => {
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <PlanoSalaView />
+      </QueryClientProvider>,
+    );
+
+    const card = await screen.findByTestId('mesa-card-1');
+    const grid = card.parentElement!;
+    expect(grid.className).toContain('sm:grid-cols-2');
+    expect(grid.className).toContain('lg:grid-cols-3');
+    expect(grid.className).not.toContain('md:grid-cols-3');
+
+    const tabsZona = screen.getAllByRole('tab');
+    expect(tabsZona.length).toBeGreaterThanOrEqual(3);
+    for (const tab of tabsZona) {
+      expect(tab.className).toContain('min-h-control');
+    }
+  });
 });

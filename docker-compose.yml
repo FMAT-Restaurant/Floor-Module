@@ -56,11 +56,12 @@ services:
       RABBITMQ_URL: ${RABBITMQ_URL:-amqp://${RABBITMQ_DEFAULT_USER:-guest}:${RABBITMQ_DEFAULT_PASS:-guest}@rabbitmq:5672}
       RABBITMQ_EXCHANGE: ${RABBITMQ_EXCHANGE:-sala.events}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3000,http://localhost:3001,http://localhost:5173,http://localhost:5174,http://localhost:8000}
-      JWT_SECRET: ${JWT_SECRET:-fmat-restaurant-auth-secret-key-2026}
-      RESERVA_PROXIMA_VENTANA_MINUTOS: ${RESERVA_PROXIMA_VENTANA_MINUTOS:-15}
+      JWT_SECRET: ${JWT_SECRET:?La variable JWT_SECRET es obligatoria}
+      GATEWAY_SHARED_SECRET: ${GATEWAY_SHARED_SECRET:-}
+      RESERVA_PROXIMA_VENTANA_MINUTOS: ${RESERVA_PROXIMA_VENTANA_MINUTOS:-30}
       RESERVA_NO_SHOW_TOLERANCIA_MINUTOS: ${RESERVA_NO_SHOW_TOLERANCIA_MINUTOS:-15}
-    ports:
-      - "${PORT:-8085}:8085"
+    expose:
+      - "8085"
     depends_on:
       postgres:
         condition: service_healthy
@@ -83,7 +84,6 @@ services:
         VITE_RESTAURANT_TIME_ZONE: ${VITE_RESTAURANT_TIME_ZONE:-America/Merida}
         VITE_RESERVA_NO_SHOW_TOLERANCIA_MINUTOS: ${VITE_RESERVA_NO_SHOW_TOLERANCIA_MINUTOS:-15}
         VITE_WS_URL: ${VITE_WS_URL:-}
-        VITE_DEV_AUTH_TOKEN: ${VITE_DEV_AUTH_TOKEN:-eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJkMTAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJzdGFmZklkIjoiQURNMDAwMDAxIiwidXNlclR5cGUiOiJBRE1JTiIsInJvbGVzIjpbIkFETUlOSVNUUkFET1IiLCJIT1NUIl0sInBlcm1pc3Npb25zIjpbIioiXSwiaXNzIjoidXJuOmZtYXQ6cmVzdGF1cmFudDphdXRoIiwiZXhwIjoxODkzNDU2MDAwfQ.Bpj-yYjysvZnhzeLmC2267W-SgE03tyoDdEEjLsHLvg}
     image: floor-module-web:latest
     container_name: floor_web
     restart: unless-stopped

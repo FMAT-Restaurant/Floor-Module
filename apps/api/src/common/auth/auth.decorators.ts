@@ -41,6 +41,7 @@ export type RolCanonico = (typeof ROL)[keyof typeof ROL];
 export interface AuthenticatedUser {
   userId: string;
   staffId?: string;
+  userType?: string;
   roles: string[];
   permissions: string[];
 }

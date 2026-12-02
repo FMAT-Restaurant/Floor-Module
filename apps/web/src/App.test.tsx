@@ -252,5 +252,21 @@ describe('App Component', () => {
       fireEvent.click(screen.getByRole('tab', { name: 'Configuración de mesas' }));
       expect(await screen.findByRole('button', { name: /Crear mesa/i })).toBeInTheDocument();
     });
+
+    it('UX H-03: la barra de pestañas permite flex-wrap en móvil para evitar recorte horizontal de Lista de espera', () => {
+      render(
+        <QueryClientProvider client={createTestQueryClient()}>
+          <SalaSocketProvider autoConnect={false}>
+            <App />
+          </SalaSocketProvider>
+        </QueryClientProvider>,
+      );
+
+      const nav = screen.getByRole('tablist', { name: 'Vistas de sala' });
+      expect(nav.className).toContain('flex-wrap');
+      expect(nav.className).toContain('sm:flex-nowrap');
+      const tabs = screen.getAllByRole('tab');
+      expect(tabs.some((tab) => tab.textContent === 'Lista de espera')).toBe(true);
+    });
   });
 });

@@ -5,10 +5,14 @@ import { EVENT_TOPICS } from '@floor/shared';
 import { io as createSocketClient, type Socket as ClientSocket } from 'socket.io-client';
 import { AppModule } from '../../src/app.module';
 import { configurarApp } from '../../src/app.setup';
-import { firmarJwtHs256 } from '../../src/common/auth/jwt-hs256.util';
 import { Reloj } from '../../src/common/reloj/reloj';
 import { OutboxRelayService } from '../../src/events/outbox-relay.service';
 import { ReservasCron } from '../../src/modules/reservas/reservas.cron';
+import {
+  cabecerasGatewayIntegracion,
+  configurarSecretosIntegracion,
+  firmarJwtIntegracion,
+} from './auth-test.helper';
 
 /**
  * BE-012 · Suite de pruebas de carga, concurrencia, resiliencia y flujo End-to-End (E2E)
@@ -50,13 +54,13 @@ async function peticionMedida<T = Json>(
   const inicio = performance.now();
   const respuesta = await fetch(`${baseUrl}${ruta}`, {
     method: metodo,
-    headers: {
+    headers: cabecerasGatewayIntegracion({
       'content-type': 'application/json',
       'x-user-id': HOST_USER_ID,
       'x-staff-id': 'HST000001',
       'x-user-roles': 'ADMINISTRADOR,HOST,MESERO,ROL_CAPITAN',
       ...headersExtra,
-    },
+    }),
     body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
   });
   const texto = await respuesta.text();
@@ -76,6 +80,7 @@ function crearMesaDb(datos: Partial<Prisma.MesaUncheckedCreateInput> & { numeroM
 
 describe('BE-012 · Concurrencia, Carga (p95), Resiliencia y Flujo End-to-End', () => {
   beforeAll(async () => {
+    configurarSecretosIntegracion();
     delete process.env.GLOBAL_PREFIX;
     const modulo = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(Reloj)
@@ -330,12 +335,10 @@ describe('BE-012 · Concurrencia, Carga (p95), Resiliencia y Flujo End-to-End', 
     });
 
     it('ejecuta de punta a punta F1 (Ocupación), F2 (Reserva + Alerta), F3 (Unión/Disolución) y F4 (Lista de Espera FIFO) difundiendo eventos por WebSocket', async () => {
-      const tokenJwt = firmarJwtHs256({
+      const tokenJwt = firmarJwtIntegracion({
         sub: HOST_USER_ID,
         staffId: 'HST000001',
         roles: ['ADMINISTRADOR', 'HOST', 'MESERO', 'ROL_CAPITAN'],
-        iss: 'urn:fmat:restaurant:auth',
-        exp: Math.floor(Date.now() / 1000) + 3600,
       });
 
       const eventosMesaWs: Json[] = [];

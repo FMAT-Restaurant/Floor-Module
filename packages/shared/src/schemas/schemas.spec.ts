@@ -651,6 +651,19 @@ describe('Zod Validation Schemas (SH-002)', () => {
         }).success,
       ).toBe(false);
     });
+    it('HALL-06: debe rechazar bytes nulos (\\u0000) en zona y nombre de cliente', () => {
+      expect(
+        crearMesaSchema.safeParse({ numeroMesa: 1, capacidad: 4, zona: 'Terraza\u0000' }).success,
+      ).toBe(false);
+      expect(listarMesasQuerySchema.safeParse({ zona: 'VIP\u0000' }).success).toBe(false);
+      expect(
+        crearEsperaSchema.safeParse({
+          nombreCliente: 'Juan\u0000Pérez',
+          telefonoContacto: '+52 999 123 4567',
+          cantidadPersonas: 2,
+        }).success,
+      ).toBe(false);
+    });
   });
 
   describe('OpenAPI 3.0 Specification', () => {
@@ -660,29 +673,32 @@ describe('Zod Validation Schemas (SH-002)', () => {
       expect(openApiSpec.info.version).toBe('1.0.0');
 
       const expectedPaths = [
-        '/sala/mesas',
-        '/sala/mesas/estado-en-vivo',
-        '/sala/mesas/mias',
-        '/sala/mesas/{mesaId}',
-        '/sala/mesas/{mesaId}/ocupar',
-        '/sala/mesas/{mesaId}/estado',
-        '/sala/mesas/{mesaId}/mesero',
-        '/sala/asignaciones',
-        '/sala/reservas',
-        '/sala/reservas/disponibilidad',
-        '/sala/reservas/{reservaId}',
-        '/sala/reservas/{reservaId}/cancelar',
-        '/sala/reservas/{reservaId}/no-show',
-        '/sala/mesas/uniones',
-        '/sala/mesas/uniones/{unionId}/liberar',
-        '/sala/espera',
-        '/sala/espera/{esperaId}/estado',
+        '/api/v1/floor/mesas',
+        '/api/v1/floor/mesas/estado-en-vivo',
+        '/api/v1/floor/mesas/mias',
+        '/api/v1/floor/mesas/{mesaId}',
+        '/api/v1/floor/mesas/{mesaId}/ocupar',
+        '/api/v1/floor/mesas/{mesaId}/estado',
+        '/api/v1/floor/mesas/{mesaId}/mesero',
+        '/api/v1/floor/asignaciones',
+        '/api/v1/floor/reservas',
+        '/api/v1/floor/reservas/disponibilidad',
+        '/api/v1/floor/reservas/{reservaId}',
+        '/api/v1/floor/reservas/{reservaId}/cancelar',
+        '/api/v1/floor/reservas/{reservaId}/no-show',
+        '/api/v1/floor/mesas/uniones',
+        '/api/v1/floor/mesas/uniones/{unionId}/liberar',
+        '/api/v1/floor/espera',
+        '/api/v1/floor/espera/{esperaId}/estado',
         '/health',
+        '/api/v1/floor/health',
       ];
 
       for (const path of expectedPaths) {
         expect(openApiSpec.paths).toHaveProperty(path);
       }
+      expect(openApiSpec.paths['/api/v1/floor/reservas/{reservaId}']).toHaveProperty('get');
+      expect(openApiSpec.paths['/api/v1/floor/reservas/{reservaId}']).toHaveProperty('delete');
     });
 
     it('debe declarar todos los esquemas de componentes requeridos', () => {

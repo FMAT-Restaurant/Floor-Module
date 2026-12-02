@@ -90,6 +90,37 @@ describe('AllExceptionsFilter · formato de error estándar (SPEC §1 y §9)', (
     expect(json).toHaveBeenCalledWith(expect.objectContaining({ code: CODIGO_ERROR.VALIDACION }));
   });
 
+  it('HALL-15: registra en log JSON estructurado los rechazos 401 y 403 con correlationId y ruta', () => {
+    const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const json = jest.fn();
+    const status = jest.fn().mockReturnValue({ json });
+    const setHeader = jest.fn();
+    const host = {
+      switchToHttp: () => ({
+        getResponse: () => ({ status, setHeader }),
+        getRequest: () => ({
+          method: 'POST',
+          originalUrl: '/api/v1/floor/mesas',
+          headers: { 'x-correlation-id': 'corr-sec-403' },
+          user: { userId: 'b1000000-0000-4000-8000-000000000001' },
+        }),
+      }),
+    } as unknown as ArgumentsHost;
+
+    filtro.catch(new DomainException(403, CODIGO_ERROR.NO_AUTORIZADO, 'Sin permisos'), host);
+
+    expect(status).toHaveBeenCalledWith(403);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(warnSpy.mock.calls[0][0] as string)).toMatchObject({
+      correlationId: 'corr-sec-403',
+      method: 'POST',
+      route: '/api/v1/floor/mesas',
+      statusCode: 403,
+      code: CODIGO_ERROR.NO_AUTORIZADO,
+      userId: 'b1000000-0000-4000-8000-000000000001',
+    });
+  });
+
   it('responde 500 ERROR_INTERNO sin filtrar el mensaje original', () => {
     const { host, status, json } = crearHost();
 

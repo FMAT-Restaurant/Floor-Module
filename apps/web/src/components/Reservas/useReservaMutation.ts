@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { isApiError } from '../../api/error';
 import { queryKeys } from '../../api/queryKeys';
@@ -9,6 +9,7 @@ export function useReservaMutation<T>(
 ) {
   const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
+  const submittingRef = useRef(false);
   const mutation = useMutation({
     mutationFn,
     retry: false,
@@ -42,6 +43,24 @@ export function useReservaMutation<T>(
         );
       }
     },
+    onSettled: () => {
+      submittingRef.current = false;
+    },
   });
-  return { ...mutation, errorMessage: error, clearError: () => setError(null) };
+
+  const safeMutate = useCallback(
+    (data: T) => {
+      if (submittingRef.current || mutation.isPending) return;
+      submittingRef.current = true;
+      mutation.mutate(data);
+    },
+    [mutation],
+  );
+
+  return {
+    ...mutation,
+    mutate: safeMutate,
+    errorMessage: error,
+    clearError: () => setError(null),
+  };
 }

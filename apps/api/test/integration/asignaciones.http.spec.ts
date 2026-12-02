@@ -4,6 +4,7 @@ import { Prisma, PrismaClient } from '@prisma/client';
 import { AppModule } from '../../src/app.module';
 import { configurarApp, PREFIJO_GLOBAL } from '../../src/app.setup';
 import { Reloj } from '../../src/common/reloj/reloj';
+import { cabecerasGatewayIntegracion, configurarSecretosIntegracion } from './auth-test.helper';
 
 /**
  * BE-003 · Pruebas HTTP y transaccionales de PUT /sala/mesas/:mesaId/mesero
@@ -37,12 +38,12 @@ async function peticion<T = Json>(
 ): Promise<Respuesta<T>> {
   const respuesta = await fetch(`${baseUrl}${ruta}`, {
     method: metodo,
-    headers: {
+    headers: cabecerasGatewayIntegracion({
       'content-type': 'application/json',
       'x-user-id': 'e1000000-0000-4000-8000-000000000001',
       'x-staff-id': 'ADMIN',
       'x-user-roles': 'ADMINISTRADOR',
-    },
+    }),
     body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
   });
   const texto = await respuesta.text();
@@ -55,6 +56,7 @@ function crearMesaDb(datos: Partial<Prisma.MesaUncheckedCreateInput> & { numeroM
 
 describe('API /sala/mesas/:mesaId/mesero y /sala/asignaciones (BE-003)', () => {
   beforeAll(async () => {
+    configurarSecretosIntegracion();
     const modulo = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(Reloj)
       .useValue({ ahora: () => instanteActual })

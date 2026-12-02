@@ -5,13 +5,13 @@ import { io, type Socket as ClientSocket } from 'socket.io-client';
 import { AppModule } from '../../src/app.module';
 import { configurarApp } from '../../src/app.setup';
 import {
-  firmarTokenJwtHs256,
   SALA_WS_EVENTS,
   SALA_WS_NAMESPACE,
   SALA_WS_ROOMS,
   SalaWebSocketGateway,
 } from '../../src/gateways';
 import { PrismaService } from '../../src/prisma/prisma.service';
+import { configurarSecretosIntegracion, firmarJwtIntegracion } from './auth-test.helper';
 
 /**
  * BE-005 · Prueba de integración WebSocket en el namespace `/sala` con `socket.io-client`
@@ -23,11 +23,11 @@ describe('SalaWebSocketGateway Integración E2E (BE-005)', () => {
   let baseUrl: string;
   const sockets: ClientSocket[] = [];
 
-  const tokenValido = firmarTokenJwtHs256({
+  const tokenValido = firmarJwtIntegracion({
     sub: '550e8400-e29b-41d4-a716-446655440010',
     staffId: 'M000104',
     roles: ['MESERO', 'HOST'],
-    iss: 'urn:fmat:restaurant:auth',
+    permissions: ['sala:tables:view', 'sala:reservations:view', 'sala:waitlist_entries:view'],
   });
 
   function conectarCliente(opciones: Parameters<typeof io>[1]): ClientSocket {
@@ -42,6 +42,7 @@ describe('SalaWebSocketGateway Integración E2E (BE-005)', () => {
   }
 
   beforeAll(async () => {
+    configurarSecretosIntegracion();
     const modulo = await Test.createTestingModule({
       imports: [AppModule],
     })
@@ -80,10 +81,10 @@ describe('SalaWebSocketGateway Integración E2E (BE-005)', () => {
 
     const conPasswordTemporal = conectarCliente({
       auth: {
-        token: `Bearer ${firmarTokenJwtHs256({
+        token: `Bearer ${firmarJwtIntegracion({
           sub: '550e8400-e29b-41d4-a716-446655440010',
           roles: ['MESERO'],
-          iss: 'urn:fmat:restaurant:auth',
+          permissions: ['sala:tables:view'],
           mustChangePassword: true,
         })}`,
       },

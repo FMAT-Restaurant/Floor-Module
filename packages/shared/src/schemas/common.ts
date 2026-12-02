@@ -33,15 +33,23 @@ export const booleanQuerySchema = z.preprocess((val) => {
   return val;
 }, z.boolean());
 
+const MENSAJE_BYTE_NULO = 'El texto no puede contener caracteres nulos';
+
+function sinByteNulo(valor: string): boolean {
+  return !valor.includes('\0');
+}
+
 export const nonEmptyStringSchema = (min = 1, max = 100) =>
   z
     .string()
+    .refine(sinByteNulo, { message: MENSAJE_BYTE_NULO })
     .trim()
     .min(min, { message: `Debe tener al menos ${min} caracter(es)` })
     .max(max, { message: `No debe exceder ${max} caracteres` });
 
 export const zonaSchema = z
   .string()
+  .refine(sinByteNulo, { message: MENSAJE_BYTE_NULO })
   .trim()
   .min(1, { message: 'La zona no puede estar vacía' })
   .max(50, { message: 'La zona no puede exceder 50 caracteres' });
@@ -101,10 +109,11 @@ export const duracionMinutosQuerySchema = z.preprocess((val) => {
 
 export const nombreClienteSchema = z
   .string()
+  .refine(sinByteNulo, { message: MENSAJE_BYTE_NULO })
   .trim()
   .min(1, { message: 'El nombre no puede estar vacío' })
   .max(100, { message: 'El nombre no puede exceder 100 caracteres' });
 
-export const isoDateTimeSchema = z
-  .string()
-  .datetime({ message: 'Debe ser una fecha y hora ISO-8601 válida' });
+export const isoDateTimeSchema = z.iso.datetime({
+  message: 'Debe ser una fecha y hora ISO-8601 válida',
+});

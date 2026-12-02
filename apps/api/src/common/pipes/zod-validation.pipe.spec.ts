@@ -35,7 +35,7 @@ describe('ZodValidationPipe (SPEC §8)', () => {
     });
   });
 
-  it('rechaza propiedades desconocidas (whitelist)', () => {
+  it('HALL-22: rechaza propiedades desconocidas (whitelist) indicando el nombre exacto en campo y mensaje en español', () => {
     const pipe = new ZodValidationPipe(crearMesaSchema);
 
     const error = capturar(() =>
@@ -43,6 +43,37 @@ describe('ZodValidationPipe (SPEC §8)', () => {
     );
 
     expect(error.getStatus()).toBe(400);
+    expect(error.getResponse()).toMatchObject({
+      code: CODIGO_ERROR.VALIDACION,
+      details: {
+        errores: [
+          {
+            campo: 'estadoFisico',
+            mensaje: "La propiedad 'estadoFisico' no está permitida",
+          },
+        ],
+      },
+    });
+  });
+
+  it('HALL-06: rechaza bytes nulos (\\u0000) en campos de texto con 400 VALIDACION (nunca 500)', () => {
+    const pipe = new ZodValidationPipe(crearMesaSchema);
+
+    const error = capturar(() =>
+      pipe.transform({ numeroMesa: 1, capacidad: 4, zona: 'Terraza\u0000VIP' }),
+    );
+
+    expect(error.getStatus()).toBe(400);
+    expect(error.getResponse()).toMatchObject({
+      code: CODIGO_ERROR.VALIDACION,
+      details: {
+        errores: [
+          expect.objectContaining({
+            campo: 'zona',
+          }),
+        ],
+      },
+    });
   });
 
   it('PATCH sin ningún campo es inválido', () => {

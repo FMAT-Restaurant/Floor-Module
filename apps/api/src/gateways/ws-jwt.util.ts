@@ -1,18 +1,19 @@
 import type { Socket } from 'socket.io';
 import {
-  DEFAULT_JWT_SECRET,
   firmarJwtHs256,
   JWT_ISSUER,
   normalizarBearerToken,
   verificarJwtHs256,
 } from '../common/auth/jwt-hs256.util';
 
-export { DEFAULT_JWT_SECRET, JWT_ISSUER };
+export { JWT_ISSUER };
 
 export interface WsJwtPayload {
   sub: string;
   staffId?: string;
+  userType?: string;
   roles?: string[];
+  permissions: string[];
   iss?: string;
   iat?: number;
   exp?: number;
@@ -22,10 +23,10 @@ export interface WsJwtPayload {
 }
 
 /**
- * Extrae el token JWT del handshake de Socket.io siguiendo el orden de prioridad:
- * 1. `handshake.auth.token` (contrato oficial SPEC §6.2)
+ * HALL-19 / SPEC §6.2: extrae el token JWT del handshake de Socket.io únicamente mediante:
+ * 1. `handshake.auth.token` (contrato oficial)
  * 2. `handshake.headers.authorization` (cabecera HTTP estándar)
- * 3. `handshake.query.token` (fallback por query string)
+ * Se rechaza explícitamente `?token=` en query string para no exponer JWTs en logs de acceso.
  */
 export function extraerTokenHandshake(
   client: Pick<Socket, 'handshake'> | undefined | null,
@@ -42,24 +43,16 @@ export function extraerTokenHandshake(
 
   const headerAuth = handshake.headers?.authorization;
   const valorHeader = Array.isArray(headerAuth) ? headerAuth[0] : headerAuth;
-  const tokenHeader = normalizarBearerToken(valorHeader);
-  if (tokenHeader) {
-    return tokenHeader;
-  }
-
-  const queryToken = handshake.query?.token;
-  const valorQuery = Array.isArray(queryToken) ? queryToken[0] : queryToken;
-  return normalizarBearerToken(valorQuery);
+  return normalizarBearerToken(valorHeader);
 }
 
 /**
- * Verifica la firma HS256, algoritmo, emisor (`urn:fmat:restaurant:auth`), vigencia (`exp`, `nbf`),
- * formato UUID v4 en `sub` y ausencia de `mustChangePassword === true` reutilizando la
- * utilidad común de BE-011 (`jwt-hs256.util.ts`).
+ * Verifica la firma HS256, algoritmo, emisor (`urn:fmat:restaurant:auth`), vigencia (`exp` obligatorio, `nbf`),
+ * formato UUID v4 en `sub` y ausencia de `mustChangePassword === true` reutilizando `jwt-hs256.util.ts`.
  */
 export function verificarTokenJwtHs256(
   token: string | null | undefined,
-  secret = process.env.JWT_SECRET || DEFAULT_JWT_SECRET,
+  secret?: string,
 ): WsJwtPayload | null {
   const verificado = verificarJwtHs256(token, {
     secret,
@@ -73,7 +66,9 @@ export function verificarTokenJwtHs256(
     ...(verificado.payload as Record<string, unknown>),
     sub: verificado.sub,
     staffId: verificado.staffId,
+    ...(verificado.userType ? { userType: verificado.userType } : {}),
     roles: verificado.roles.length > 0 ? verificado.roles : undefined,
+    permissions: verificado.permissions,
     iss: verificado.iss,
     iat: verificado.iat,
     exp: verificado.exp,
@@ -85,9 +80,6 @@ export function verificarTokenJwtHs256(
 /**
  * Genera un token JWT firmado con HS256 (útil para pruebas de integración y desarrollo local).
  */
-export function firmarTokenJwtHs256(
-  payload: Record<string, unknown>,
-  secret = process.env.JWT_SECRET || DEFAULT_JWT_SECRET,
-): string {
+export function firmarTokenJwtHs256(payload: Record<string, unknown>, secret?: string): string {
   return firmarJwtHs256(payload, secret);
 }

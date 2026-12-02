@@ -3,6 +3,7 @@ import {
   getAuthBaseUrl,
   getBaseUrl,
   getSessionToken,
+  resolveDevFallbackToken,
   resolveGatewayAuthBaseUrl,
   resolveGatewayBaseUrl,
   setAuthBaseUrl,
@@ -148,7 +149,38 @@ describe('auth permissions helpers', () => {
     expect(getSessionToken()).toBe('stored-token');
   });
 
-  it('defaults REST base URL to Kong Gateway and WS URL to backend port 8085 in non-test mode', () => {
+  it('nunca expone VITE_DEV_AUTH_TOKEN fuera de modo desarrollo (HALL-02)', () => {
+    expect(
+      resolveDevFallbackToken({
+        DEV: false,
+        MODE: 'production',
+        VITE_DEV_AUTH_TOKEN: 'jwt-admin-secreto',
+      }),
+    ).toBeNull();
+    expect(
+      resolveDevFallbackToken({
+        DEV: true,
+        MODE: 'test',
+        VITE_DEV_AUTH_TOKEN: 'jwt-admin-secreto',
+      }),
+    ).toBeNull();
+    expect(
+      resolveDevFallbackToken({
+        DEV: true,
+        MODE: 'development',
+        VITE_DEV_AUTH_TOKEN: '  jwt-dev-local  ',
+      }),
+    ).toBe('jwt-dev-local');
+    expect(
+      resolveDevFallbackToken({
+        DEV: true,
+        MODE: 'development',
+        VITE_DEV_AUTH_TOKEN: '   ',
+      }),
+    ).toBeNull();
+  });
+
+  it('defaults REST base URL to Kong Gateway and WS URL to the remote module origin (Nginx :5174) in non-test mode', () => {
     vi.stubEnv('VITE_API_BASE_URL', '');
     vi.stubEnv('VITE_AUTH_API_BASE_URL', '');
     vi.stubEnv('VITE_WS_URL', '');
@@ -161,11 +193,11 @@ describe('auth permissions helpers', () => {
     vi.stubEnv('MODE', 'production');
     expect(getBaseUrl()).toBe('http://localhost:8000/api/v1/floor');
     expect(getAuthBaseUrl()).toBe('http://localhost:8000/api/v1');
-    expect(getSalaSocketUrl()).toBe('http://localhost:8085/sala');
+    expect(getSalaSocketUrl()).toBe('http://localhost:5174/sala');
     expect(resolveRemoteWsOrigin('http://192.168.1.50:5174/assets/remoteEntry.js')).toBe(
-      'http://192.168.1.50:8085',
+      'http://192.168.1.50:5174',
     );
-    expect(resolveRemoteWsOrigin('file:///app/SalaSocketContext.ts')).toBe('http://localhost:8085');
+    expect(resolveRemoteWsOrigin('file:///app/SalaSocketContext.ts')).toBe('http://localhost:5174');
     expect(resolveGatewayBaseUrl({ protocol: 'http:', hostname: '192.168.1.25' })).toBe(
       'http://192.168.1.25:8000/api/v1/floor',
     );

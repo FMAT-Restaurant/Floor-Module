@@ -124,4 +124,12 @@ describe('DatePicker Component', () => {
     const errorAlert = screen.getByRole('alert');
     expect(errorAlert).toHaveTextContent('La fecha es obligatoria');
   });
+
+  it('UX H-02: el botón de abrir calendario cumple el área táctil mínima de 40×40px (h-control w-10)', () => {
+    render(<DatePicker id="test-date" label="Fecha" value="2026-10-15" onChange={vi.fn()} />);
+
+    const trigger = screen.getByRole('button', { name: 'Abrir calendario' });
+    expect(trigger.className).toContain('h-control');
+    expect(trigger.className).toContain('w-10');
+  });
 });

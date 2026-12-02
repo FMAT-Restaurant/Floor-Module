@@ -44,8 +44,33 @@ export function readRawShellSession(): Record<string, unknown> | null {
   }
 }
 
+export interface DevTokenEnv {
+  readonly DEV?: boolean;
+  readonly MODE?: string;
+  readonly VITE_DEV_AUTH_TOKEN?: string;
+}
+
+/**
+ * HALL-02 / RNF-007: `VITE_DEV_AUTH_TOKEN` solo existe en desarrollo local (`import.meta.env.DEV`).
+ * En builds de producción Vite reemplaza `import.meta.env.DEV` por `false` y elimina la rama del bundle.
+ */
+export function resolveDevFallbackToken(env: DevTokenEnv): string | null {
+  if (env.DEV !== true || env.MODE === 'test') {
+    return null;
+  }
+  const token = env.VITE_DEV_AUTH_TOKEN;
+  return typeof token === 'string' && token.trim() ? token.trim() : null;
+}
+
 function getDevFallbackToken(): string | null {
-  return import.meta.env.MODE !== 'test' ? import.meta.env.VITE_DEV_AUTH_TOKEN || null : null;
+  if (!import.meta.env.DEV) {
+    return null;
+  }
+  return resolveDevFallbackToken({
+    DEV: import.meta.env.DEV,
+    MODE: import.meta.env.MODE,
+    VITE_DEV_AUTH_TOKEN: import.meta.env.VITE_DEV_AUTH_TOKEN,
+  });
 }
 
 function resolveGatewayOrigin(

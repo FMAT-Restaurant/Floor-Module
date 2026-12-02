@@ -171,6 +171,32 @@ describe('OutboxRelayService (BE-004 · RF-008, RNF-005, ADR-006)', () => {
     );
   });
 
+  it('HALL-17f: no vuelve a notificar listeners WS cuando un evento que falló en intento 0 se publica exitosamente en el reintento', async () => {
+    const { prisma, findMany, publisher, reloj } = crearDependencias();
+    const eventoIntento0 = crearEventoPendiente({
+      id: 'e1000000-0000-4000-8000-000000000077',
+      intentos: 0,
+    });
+    const eventoIntento1 = crearEventoPendiente({
+      id: 'e1000000-0000-4000-8000-000000000077',
+      intentos: 1,
+    });
+    findMany.mockResolvedValueOnce([eventoIntento0]).mockResolvedValueOnce([eventoIntento1]);
+    publisher.publish
+      .mockRejectedValueOnce(new Error('RabbitMQ temporalmente caído'))
+      .mockResolvedValueOnce(undefined);
+
+    const relay = new OutboxRelayService(prisma, publisher, reloj, { autoStart: false });
+    const listener = jest.fn();
+    relay.registerListener(listener);
+
+    expect(await relay.processPendingEvents()).toBe(0);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    expect(await relay.processPendingEvents()).toBe(1);
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
   it('maneja errores de base de datos en findMany o al actualizar intentos sin derribar el relay', async () => {
     const { prisma, findMany, update, publisher } = crearDependencias();
     const relay = new OutboxRelayService(prisma, publisher, undefined, { autoStart: false });

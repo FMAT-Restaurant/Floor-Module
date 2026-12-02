@@ -14,7 +14,6 @@ import type { Server, Socket as ServerSocket } from 'socket.io';
 import type { OutboxRelayService } from '../events/outbox-relay.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
-  DEFAULT_JWT_SECRET,
   esSalaTematicaValida,
   extraerTokenHandshake,
   firmarTokenJwtHs256,
@@ -28,13 +27,38 @@ import {
   verificarTokenJwtHs256,
 } from './index';
 
+const TEST_WS_JWT_SECRET = 'secreto-pruebas-gateway-ws-2026';
+
+function expFuturo(segundos = 3600): number {
+  return Math.floor(Date.now() / 1000) + segundos;
+}
+
 describe('SalaWebSocketGateway y utilidades JWT (BE-005)', () => {
-  const TOKEN_SIMULADO = firmarTokenJwtHs256({
-    sub: '550e8400-e29b-41d4-a716-446655440001',
-    staffId: 'M000104',
-    roles: ['MESERO'],
-    iss: 'urn:fmat:restaurant:auth',
+  const secretOriginal = process.env.JWT_SECRET;
+
+  beforeAll(() => {
+    process.env.JWT_SECRET = TEST_WS_JWT_SECRET;
   });
+
+  afterAll(() => {
+    if (secretOriginal === undefined) {
+      delete process.env.JWT_SECRET;
+    } else {
+      process.env.JWT_SECRET = secretOriginal;
+    }
+  });
+
+  const TOKEN_SIMULADO = firmarTokenJwtHs256(
+    {
+      sub: '550e8400-e29b-41d4-a716-446655440001',
+      staffId: 'M000104',
+      roles: ['MESERO'],
+      permissions: ['sala:tables:view'],
+      iss: 'urn:fmat:restaurant:auth',
+      exp: expFuturo(),
+    },
+    TEST_WS_JWT_SECRET,
+  );
 
   describe('ws-jwt.util · Extracción y validación HS256 (SPEC §6.2, ADR-007)', () => {
     it('firma y verifica un token HS256 válido con roles e identidad', () => {
@@ -70,37 +94,54 @@ describe('SalaWebSocketGateway y utilidades JWT (BE-005)', () => {
         'base64url',
       );
       const payloadNoObj = Buffer.from('[]').toString('base64url');
-      const sigNoObj = createHmac('sha256', DEFAULT_JWT_SECRET)
+      const sigNoObj = createHmac('sha256', TEST_WS_JWT_SECRET)
         .update(`${headerHs256}.${payloadNoObj}`)
         .digest('base64url');
       expect(
-        verificarTokenJwtHs256(`${headerHs256}.${payloadNoObj}.${sigNoObj}`, DEFAULT_JWT_SECRET),
+        verificarTokenJwtHs256(`${headerHs256}.${payloadNoObj}.${sigNoObj}`, TEST_WS_JWT_SECRET),
       ).toBeNull();
 
       // Firma con otro secreto
       const subValido = '550e8400-e29b-41d4-a716-446655440001';
       const otroSecreto = firmarTokenJwtHs256(
-        { sub: subValido, iss: 'urn:fmat:restaurant:auth' },
+        { sub: subValido, iss: 'urn:fmat:restaurant:auth', exp: expFuturo() },
         'otro-secreto',
       );
-      expect(verificarTokenJwtHs256(otroSecreto, DEFAULT_JWT_SECRET)).toBeNull();
+      expect(verificarTokenJwtHs256(otroSecreto, TEST_WS_JWT_SECRET)).toBeNull();
 
       // Payload sin sub válido o sub que no es UUID v4
-      const sinSub = firmarTokenJwtHs256({ sub: '   ', iss: 'urn:fmat:restaurant:auth' });
+      const sinSub = firmarTokenJwtHs256({
+        sub: '   ',
+        iss: 'urn:fmat:restaurant:auth',
+        exp: expFuturo(),
+      });
       expect(verificarTokenJwtHs256(sinSub)).toBeNull();
-      const subNoUuid = firmarTokenJwtHs256({ sub: 'u1', iss: 'urn:fmat:restaurant:auth' });
+      const subNoUuid = firmarTokenJwtHs256({
+        sub: 'u1',
+        iss: 'urn:fmat:restaurant:auth',
+        exp: expFuturo(),
+      });
       expect(verificarTokenJwtHs256(subNoUuid)).toBeNull();
+
+      // Token sin exp es rechazado (HALL-12)
+      const sinExp = firmarTokenJwtHs256({
+        sub: subValido,
+        iss: 'urn:fmat:restaurant:auth',
+      });
+      expect(verificarTokenJwtHs256(sinExp)).toBeNull();
 
       // Token con iss inválido o mustChangePassword: true (IMP-04)
       const issInvalido = firmarTokenJwtHs256({
         sub: subValido,
         iss: 'urn:otro:emisor',
+        exp: expFuturo(),
       });
       expect(verificarTokenJwtHs256(issInvalido)).toBeNull();
 
       const passwordTemporal = firmarTokenJwtHs256({
         sub: subValido,
         iss: 'urn:fmat:restaurant:auth',
+        exp: expFuturo(),
         mustChangePassword: true,
       });
       expect(verificarTokenJwtHs256(passwordTemporal)).toBeNull();
@@ -117,6 +158,7 @@ describe('SalaWebSocketGateway y utilidades JWT (BE-005)', () => {
         sub: subValido,
         iss: 'urn:fmat:restaurant:auth',
         nbf: Math.floor(Date.now() / 1000) + 60,
+        exp: expFuturo(),
       });
       expect(verificarTokenJwtHs256(nbfFuturo)).toBeNull();
 
@@ -129,7 +171,7 @@ describe('SalaWebSocketGateway y utilidades JWT (BE-005)', () => {
       expect(verificarTokenJwtHs256(vigente)?.sub).toBe(subValido);
     });
 
-    it('extrae el token en orden de prioridad: auth.token -> headers.authorization -> query.token', () => {
+    it('HALL-19: extrae el token solo de auth.token y headers.authorization, ignorando query.token', () => {
       expect(extraerTokenHandshake(undefined)).toBeNull();
       expect(extraerTokenHandshake({ handshake: undefined } as unknown as ServerSocket)).toBeNull();
 
@@ -151,14 +193,14 @@ describe('SalaWebSocketGateway y utilidades JWT (BE-005)', () => {
       } as unknown as ServerSocket);
       expect(desdeHeaderArray).toBe('tok-header-arr');
 
-      const desdeQueryArray = extraerTokenHandshake({
+      const soloQuery = extraerTokenHandshake({
         handshake: {
           auth: { token: 123 },
           headers: {},
-          query: { token: ['tok-query-arr'] },
+          query: { token: 'tok-query-inseguro' },
         },
       } as unknown as ServerSocket);
-      expect(desdeQueryArray).toBe('tok-query-arr');
+      expect(soloQuery).toBeNull();
     });
   });
 
@@ -257,13 +299,15 @@ describe('SalaWebSocketGateway y utilidades JWT (BE-005)', () => {
     });
 
     it('se suscribe a OutboxRelayService y difunde eventos de mesa, reserva y espera', async () => {
-      let listenerCapturado: ((evento: any) => Promise<void> | void) | null = null;
+      type OutboxListenerFn = (evento: {
+        routingKey: string;
+        payload: unknown;
+      }) => Promise<void> | void;
+      const registerListenerMock = jest.fn<() => void, [OutboxListenerFn]>();
       const unsubscribeMock = jest.fn();
+      registerListenerMock.mockReturnValue(unsubscribeMock);
       const relayMock = {
-        registerListener: jest.fn((cb) => {
-          listenerCapturado = cb;
-          return unsubscribeMock;
-        }),
+        registerListener: registerListenerMock,
       } as unknown as OutboxRelayService;
 
       const gateway = new SalaWebSocketGateway(relayMock);
@@ -275,7 +319,8 @@ describe('SalaWebSocketGateway y utilidades JWT (BE-005)', () => {
       } as unknown as Server;
 
       gateway.onModuleInit();
-      expect(relayMock.registerListener).toHaveBeenCalledTimes(1);
+      expect(registerListenerMock).toHaveBeenCalledTimes(1);
+      const listenerCapturado = registerListenerMock.mock.calls[0][0];
 
       const payloadMesa: MesaEstadoActualizadoPayload = {
         mesaId: 'mesa-1',
@@ -425,48 +470,77 @@ describe('SalaWebSocketGateway y utilidades JWT (BE-005)', () => {
       expect(errorTokenInvalido.message).toContain('UNAUTHORIZED');
     });
 
-    it('permite conectarse exitosamente al namespace /sala pasando un token JWT simulado en auth o query y recibir eventos globales', async () => {
-      const clienteAuth = crearCliente({
-        auth: { token: `Bearer ${TOKEN_SIMULADO}` },
-      });
+    it('HALL-05 / HALL-19: rechaza en handshake a ALMACENISTA sin permisos sala:* y a clientes con token solo en query string', async () => {
+      const tokenAlmacenista = firmarTokenJwtHs256(
+        {
+          sub: '550e8400-e29b-41d4-a716-446655440099',
+          roles: ['ALMACENISTA'],
+          permissions: ['inventory:stock:view'],
+          iss: 'urn:fmat:restaurant:auth',
+          exp: expFuturo(),
+        },
+        TEST_WS_JWT_SECRET,
+      );
 
-      await new Promise<void>((resolve, reject) => {
-        clienteAuth.once('connect', () => resolve());
-        clienteAuth.once('connect_error', (err) => reject(err));
+      const clienteAlmacenista = crearCliente({
+        auth: { token: `Bearer ${tokenAlmacenista}` },
       });
-      expect(clienteAuth.connected).toBe(true);
-
-      // Recibe difusión cuando aún no hay clientes en salas temáticas específicas
-      const payloadGlobal: MesaEstadoActualizadoPayload = {
-        mesaId: '00000000-0000-4000-8000-000000000099',
-        estado: EstadoMesa.LIBRE,
-        unionId: null,
-        timestamp: new Date('2026-10-24T12:00:00.000Z').toISOString(),
-      };
-      const recibidoGlobalPromesa = new Promise<MesaEstadoActualizadoPayload>((resolve) => {
-        clienteAuth.once(SALA_WS_EVENTS.MESA_ESTADO_ACTUALIZADO, resolve);
+      const errAlmacenista = await new Promise<Error>((resolve, reject) => {
+        clienteAlmacenista.once('connect', () =>
+          reject(new Error('ALMACENISTA sin permisos sala:* no debía conectarse')),
+        );
+        clienteAlmacenista.once('connect_error', resolve);
       });
-      gateway.emitirMesaEstadoActualizado(payloadGlobal);
-      await expect(recibidoGlobalPromesa).resolves.toEqual(payloadGlobal);
+      expect(errAlmacenista.message).toContain('FORBIDDEN');
 
       const clienteQuery = crearCliente({
         query: { token: TOKEN_SIMULADO },
       });
-
-      await new Promise<void>((resolve, reject) => {
-        clienteQuery.once('connect', () => resolve());
-        clienteQuery.once('connect_error', (err) => reject(err));
+      const errQuery = await new Promise<Error>((resolve, reject) => {
+        clienteQuery.once('connect', () =>
+          reject(new Error('El token por query string (?token=) debía ser rechazado')),
+        );
+        clienteQuery.once('connect_error', resolve);
       });
-      expect(clienteQuery.connected).toBe(true);
+      expect(errQuery.message).toContain('UNAUTHORIZED');
     });
 
-    it('permite a clientes autenticados unirse a las salas temáticas (plano, recepcion) y recibir mesa.estado_actualizado', async () => {
-      const clientePlano = crearCliente({
-        auth: { token: `Bearer ${TOKEN_SIMULADO}` },
-      });
-      const clienteRecepcion = crearCliente({
-        auth: { token: `Bearer ${TOKEN_SIMULADO}` },
-      });
+    it('HALL-05: exige joinRoom explícito con PBAC (sin fallback global) y bloquea acceso a recepcion sin permisos de reservas/espera', async () => {
+      const tokenSoloPlano = firmarTokenJwtHs256(
+        {
+          sub: '550e8400-e29b-41d4-a716-446655440001',
+          roles: ['MESERO'],
+          permissions: ['sala:tables:view'],
+          iss: 'urn:fmat:restaurant:auth',
+          exp: expFuturo(),
+        },
+        TEST_WS_JWT_SECRET,
+      );
+      const tokenHostRecepcion = firmarTokenJwtHs256(
+        {
+          sub: '550e8400-e29b-41d4-a716-446655440002',
+          roles: ['HOST'],
+          permissions: ['sala:tables:view', 'sala:reservations:view', 'sala:waitlist_entries:view'],
+          iss: 'urn:fmat:restaurant:auth',
+          exp: expFuturo(),
+        },
+        TEST_WS_JWT_SECRET,
+      );
+      const tokenUserTypeAdmin = firmarTokenJwtHs256(
+        {
+          sub: '550e8400-e29b-41d4-a716-446655440003',
+          userType: 'ADMIN',
+          roles: [],
+          permissions: [],
+          iss: 'urn:fmat:restaurant:auth',
+          exp: expFuturo(),
+        },
+        TEST_WS_JWT_SECRET,
+      );
+
+      const clientePlano = crearCliente({ auth: { token: `Bearer ${tokenSoloPlano}` } });
+      const clienteRecepcion = crearCliente({ auth: { token: `Bearer ${tokenHostRecepcion}` } });
+      const clienteAdmin = crearCliente({ auth: { token: `Bearer ${tokenUserTypeAdmin}` } });
 
       await Promise.all([
         new Promise<void>((resolve, reject) => {
@@ -477,21 +551,42 @@ describe('SalaWebSocketGateway y utilidades JWT (BE-005)', () => {
           clienteRecepcion.once('connect', () => resolve());
           clienteRecepcion.once('connect_error', reject);
         }),
+        new Promise<void>((resolve, reject) => {
+          clienteAdmin.once('connect', () => resolve());
+          clienteAdmin.once('connect_error', reject);
+        }),
       ]);
 
-      const ackPlano = await clientePlano.emitWithAck('joinRoom', { room: 'plano' });
-      expect(ackPlano).toEqual({
-        ok: true,
-        room: 'plano',
-        salas: ['plano'],
+      // Sin unirse a ninguna sala, nadie recibe eventos (no existe fallback global)
+      let recibidoSinSala = false;
+      clientePlano.on(SALA_WS_EVENTS.MESA_ESTADO_ACTUALIZADO, () => {
+        recibidoSinSala = true;
       });
+      gateway.emitirMesaEstadoActualizado({
+        mesaId: '00000000-0000-4000-8000-000000000099',
+        estado: EstadoMesa.LIBRE,
+        unionId: null,
+        timestamp: new Date('2026-10-24T12:00:00.000Z').toISOString(),
+      });
+      await new Promise((r) => setTimeout(r, 40));
+      expect(recibidoSinSala).toBe(false);
+
+      // MESERO con solo sala:tables:view NO puede unirse a 'recepcion'
+      const errorRecepcion = await new Promise<unknown>((resolve) => {
+        clientePlano.once('exception', resolve);
+        clientePlano.emit('joinRoom', { room: 'recepcion' });
+      });
+      expect(JSON.stringify(errorRecepcion)).toContain('FORBIDDEN');
+
+      // MESERO sí puede unirse a 'plano'; HOST puede unirse a 'recepcion'; userType ADMIN a ambas
+      const ackPlano = await clientePlano.emitWithAck('joinRoom', { room: 'plano' });
+      expect(ackPlano).toEqual({ ok: true, room: 'plano', salas: ['plano'] });
 
       const ackRecepcion = await clienteRecepcion.emitWithAck('unirse_sala', 'recepcion');
-      expect(ackRecepcion).toEqual({
-        ok: true,
-        room: 'recepcion',
-        salas: ['recepcion'],
-      });
+      expect(ackRecepcion).toEqual({ ok: true, room: 'recepcion', salas: ['recepcion'] });
+
+      const ackAdmin = await clienteAdmin.emitWithAck('joinRoom', ['plano', 'recepcion']);
+      expect(ackAdmin).toEqual({ ok: true, room: 'plano', salas: ['plano', 'recepcion'] });
 
       let recibidoEnRecepcion = false;
       clienteRecepcion.on(SALA_WS_EVENTS.MESA_ESTADO_ACTUALIZADO, () => {
@@ -506,18 +601,12 @@ describe('SalaWebSocketGateway y utilidades JWT (BE-005)', () => {
       };
 
       const eventoRecibidoPromesa = new Promise<MesaEstadoActualizadoPayload>((resolve) => {
-        clientePlano.once(
-          SALA_WS_EVENTS.MESA_ESTADO_ACTUALIZADO,
-          (data: MesaEstadoActualizadoPayload) => {
-            resolve(data);
-          },
-        );
+        clientePlano.once(SALA_WS_EVENTS.MESA_ESTADO_ACTUALIZADO, resolve);
       });
 
       gateway.emitirMesaEstadoActualizado(payloadEsperado);
 
-      const eventoRecibido = await eventoRecibidoPromesa;
-      expect(eventoRecibido).toEqual(payloadEsperado);
+      await expect(eventoRecibidoPromesa).resolves.toEqual(payloadEsperado);
       expect(recibidoEnRecepcion).toBe(false);
     });
   });

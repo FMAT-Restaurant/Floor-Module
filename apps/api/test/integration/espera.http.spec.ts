@@ -6,12 +6,12 @@ import { io, type Socket as ClientSocket } from 'socket.io-client';
 import { AppModule } from '../../src/app.module';
 import { configurarApp, PREFIJO_GLOBAL } from '../../src/app.setup';
 import { Reloj } from '../../src/common/reloj/reloj';
+import { SALA_WS_EVENTS, SALA_WS_NAMESPACE, SALA_WS_ROOMS } from '../../src/gateways';
 import {
-  firmarTokenJwtHs256,
-  SALA_WS_EVENTS,
-  SALA_WS_NAMESPACE,
-  SALA_WS_ROOMS,
-} from '../../src/gateways';
+  cabecerasGatewayIntegracion,
+  configurarSecretosIntegracion,
+  firmarJwtIntegracion,
+} from './auth-test.helper';
 
 /**
  * BE-010 · Pruebas de integración extremo a extremo de Lista de Espera y flujo F4 de liberación
@@ -29,12 +29,11 @@ const PERMISOS_POR_ROL: Record<string, string> = {
   MESERO: 'sala:tables:view,sala:tables:update_status,sala:waitlist_entries:view',
 };
 
-const TOKEN_RECEPCION = firmarTokenJwtHs256({
+const TOKEN_RECEPCION = firmarJwtIntegracion({
   sub: USUARIO_HOST,
   staffId: 'H000101',
   roles: ['HOST'],
   permissions: PERMISOS_POR_ROL.HOST.split(','),
-  iss: 'urn:fmat:restaurant:auth',
 });
 
 const prisma = new PrismaClient();
@@ -52,13 +51,13 @@ async function peticion<T = Json>(
 ): Promise<{ status: number; cuerpo: T }> {
   const respuesta = await fetch(`${baseUrl}${ruta}`, {
     method: metodo,
-    headers: {
+    headers: cabecerasGatewayIntegracion({
       'content-type': 'application/json',
       'x-user-id': USUARIO_HOST,
       'x-staff-id': 'H000101',
       'x-user-roles': roles,
       'x-user-permissions': PERMISOS_POR_ROL[roles] ?? '',
-    },
+    }),
     body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
   });
   const texto = await respuesta.text();
@@ -98,6 +97,7 @@ async function conectarClienteRecepcion(): Promise<ClientSocket> {
 
 describe('Lista de espera presencial y flujo de liberación FIFO (BE-010 · SPEC §5.6, F4)', () => {
   beforeAll(async () => {
+    configurarSecretosIntegracion();
     const modulo = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(Reloj)
       .useValue({ ahora: () => AHORA_FIJO })
