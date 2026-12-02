@@ -93,6 +93,107 @@ function coincideFranjaHoraria(horaInicio: string, franja: FranjaHoraria): boole
   return minutos >= 19 * 60;
 }
 
+interface ReservaRowProps {
+  readonly reserva: ReservaDto;
+  readonly mesaLabel: string;
+  readonly ahora: Date;
+  readonly canUpdate: boolean;
+  readonly canCancel: boolean;
+  readonly canNoShow: boolean;
+  readonly mesasDisabled: boolean;
+  readonly onReprogramar: (reserva: ReservaDto) => void;
+  readonly onCancelar: (reserva: ReservaDto) => void;
+  readonly onNoShow: (reserva: ReservaDto) => void;
+}
+
+function ReservaAgendaRow({
+  reserva,
+  mesaLabel,
+  ahora,
+  canUpdate,
+  canCancel,
+  canNoShow,
+  mesasDisabled,
+  onReprogramar,
+  onCancelar,
+  onNoShow,
+}: ReservaRowProps): React.JSX.Element {
+  const mostrarAcciones =
+    reserva.estado === EstadoReserva.CONFIRMADA && (canUpdate || canCancel || canNoShow);
+  return (
+    <tr
+      data-testid={`reserva-row-${reserva.reservaId}`}
+      className="flex flex-col md:table-row p-4 md:p-0 gap-2 md:gap-0 hover:bg-canvas/60 transition-colors"
+    >
+      <td className="block md:table-cell md:px-4 md:py-3.5 whitespace-nowrap">
+        <div className="flex items-center justify-between md:justify-start gap-2">
+          <span className="inline-flex items-center gap-1.5 font-bold text-ink tabular-nums">
+            <Clock className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+            <span>
+              {reserva.horaInicio} – {reserva.horaFin}
+            </span>
+          </span>
+        </div>
+      </td>
+      <td className="block md:table-cell md:px-4 md:py-3.5">
+        <div className="font-semibold text-ink">{reserva.nombreContacto}</div>
+        <div className="text-xs text-muted inline-flex items-center gap-1 mt-0.5">
+          <Phone className="w-3 h-3 shrink-0" aria-hidden="true" />
+          <span>{reserva.telefonoContacto}</span>
+        </div>
+      </td>
+      <td className="block md:table-cell md:px-4 md:py-3.5">
+        <span className="font-medium text-text">{mesaLabel}</span>
+      </td>
+      <td className="block md:table-cell md:px-4 md:py-3.5 md:text-right tabular-nums">
+        <span className="inline-flex items-center md:justify-end gap-1 text-text font-medium">
+          <Users className="w-3.5 h-3.5 text-muted shrink-0" aria-hidden="true" />
+          <span>{reserva.cantidadPersonas} personas</span>
+        </span>
+      </td>
+      <td className="block md:table-cell md:px-4 md:py-3.5 md:text-right">
+        <EstadoReservaBadge estado={reserva.estado} />
+      </td>
+      <td className="block md:table-cell md:px-4 md:py-3.5">
+        {mostrarAcciones && (
+          <div className="flex flex-wrap md:justify-end gap-2">
+            {canUpdate && (
+              <button
+                type="button"
+                disabled={mesasDisabled}
+                onClick={() => onReprogramar(reserva)}
+                className="h-control px-3 border border-border rounded-control text-sm disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                Reprogramar reserva
+              </button>
+            )}
+            {canCancel && (
+              <button
+                type="button"
+                onClick={() => onCancelar(reserva)}
+                className="h-control px-3 border border-border rounded-control text-sm text-red-700 focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                Cancelar reserva
+              </button>
+            )}
+            {canNoShow && (
+              <button
+                type="button"
+                disabled={!puedeRegistrarNoShow(reserva, ahora)}
+                title={`Disponible tras más de ${NO_SHOW_TOLERANCIA_MINUTOS} minutos desde el inicio`}
+                onClick={() => onNoShow(reserva)}
+                className="h-control px-3 border border-border rounded-control text-sm disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                Registrar No-show
+              </button>
+            )}
+          </div>
+        )}
+      </td>
+    </tr>
+  );
+}
+
 export function EstadoReservaBadge({
   estado,
 }: {
@@ -390,7 +491,7 @@ export function ReservasView({
             type="button"
             aria-label="Cerrar alerta de reserva próxima"
             onClick={() => setAlertaProxima(null)}
-            className="h-8 w-8 rounded-control inline-flex items-center justify-center text-amber-700 hover:bg-amber-100 focus-visible:ring-2 focus-visible:ring-primary"
+            className="h-control w-10 rounded-control inline-flex items-center justify-center text-amber-700 hover:bg-amber-100 focus-visible:ring-2 focus-visible:ring-primary"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -737,7 +838,7 @@ export function ReservasView({
                     tabRefs.current[next]?.focus();
                   }}
                   className={cn(
-                    'pb-3 pt-1 text-sm transition-colors whitespace-nowrap border-b-2 font-medium focus-visible:ring-2 focus-visible:ring-primary',
+                    'min-h-control px-1 inline-flex items-center text-sm transition-colors whitespace-nowrap border-b-2 font-medium focus-visible:ring-2 focus-visible:ring-primary',
                     isActive
                       ? 'text-primary border-primary font-semibold'
                       : 'text-muted hover:text-ink border-transparent',
@@ -894,91 +995,28 @@ export function ReservasView({
               </thead>
               <tbody className="divide-y divide-border block md:table-row-group">
                 {reservasFiltradas.map((reserva) => (
-                  <tr
+                  <ReservaAgendaRow
                     key={reserva.reservaId}
-                    data-testid={`reserva-row-${reserva.reservaId}`}
-                    className="flex flex-col md:table-row p-4 md:p-0 gap-2 md:gap-0 hover:bg-canvas/60 transition-colors"
-                  >
-                    <td className="block md:table-cell md:px-4 md:py-3.5 whitespace-nowrap">
-                      <div className="flex items-center justify-between md:justify-start gap-2">
-                        <span className="inline-flex items-center gap-1.5 font-bold text-ink tabular-nums">
-                          <Clock className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
-                          <span>
-                            {reserva.horaInicio} – {reserva.horaFin}
-                          </span>
-                        </span>
-                      </div>
-                    </td>
-                    <td className="block md:table-cell md:px-4 md:py-3.5">
-                      <div className="font-semibold text-ink">{reserva.nombreContacto}</div>
-                      <div className="text-xs text-muted inline-flex items-center gap-1 mt-0.5">
-                        <Phone className="w-3 h-3 shrink-0" aria-hidden="true" />
-                        <span>{reserva.telefonoContacto}</span>
-                      </div>
-                    </td>
-                    <td className="block md:table-cell md:px-4 md:py-3.5">
-                      <span className="font-medium text-text">
-                        {formatMesaLabel(reserva.mesaId)}
-                      </span>
-                    </td>
-                    <td className="block md:table-cell md:px-4 md:py-3.5 md:text-right tabular-nums">
-                      <span className="inline-flex items-center md:justify-end gap-1 text-text font-medium">
-                        <Users className="w-3.5 h-3.5 text-muted shrink-0" aria-hidden="true" />
-                        <span>{reserva.cantidadPersonas} personas</span>
-                      </span>
-                    </td>
-                    <td className="block md:table-cell md:px-4 md:py-3.5 md:text-right">
-                      <EstadoReservaBadge estado={reserva.estado} />
-                    </td>
-                    <td className="block md:table-cell md:px-4 md:py-3.5">
-                      {reserva.estado === EstadoReserva.CONFIRMADA &&
-                        (canUpdate || canCancel || canNoShow) && (
-                          <div className="flex flex-wrap md:justify-end gap-2">
-                            {canUpdate && (
-                              <button
-                                type="button"
-                                disabled={
-                                  canViewMesas && (mesasQuery.isPending || mesasQuery.isError)
-                                }
-                                onClick={() => {
-                                  setMensaje(null);
-                                  setFormulario({ reserva, inicial: { fecha: reserva.fecha } });
-                                }}
-                                className="h-control px-3 border border-border rounded-control text-sm disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary"
-                              >
-                                Reprogramar reserva
-                              </button>
-                            )}
-                            {canCancel && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setMensaje(null);
-                                  setConfirmacion({ reserva, accion: 'cancelar' });
-                                }}
-                                className="h-control px-3 border border-border rounded-control text-sm text-red-700 focus-visible:ring-2 focus-visible:ring-primary"
-                              >
-                                Cancelar reserva
-                              </button>
-                            )}
-                            {canNoShow && (
-                              <button
-                                type="button"
-                                disabled={!puedeRegistrarNoShow(reserva, ahora)}
-                                title={`Disponible tras más de ${NO_SHOW_TOLERANCIA_MINUTOS} minutos desde el inicio`}
-                                onClick={() => {
-                                  setMensaje(null);
-                                  setConfirmacion({ reserva, accion: 'no-show' });
-                                }}
-                                className="h-control px-3 border border-border rounded-control text-sm disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary"
-                              >
-                                Registrar No-show
-                              </button>
-                            )}
-                          </div>
-                        )}
-                    </td>
-                  </tr>
+                    reserva={reserva}
+                    mesaLabel={formatMesaLabel(reserva.mesaId)}
+                    ahora={ahora}
+                    canUpdate={canUpdate}
+                    canCancel={canCancel}
+                    canNoShow={canNoShow}
+                    mesasDisabled={canViewMesas && (mesasQuery.isPending || mesasQuery.isError)}
+                    onReprogramar={(item) => {
+                      setMensaje(null);
+                      setFormulario({ reserva: item, inicial: { fecha: item.fecha } });
+                    }}
+                    onCancelar={(item) => {
+                      setMensaje(null);
+                      setConfirmacion({ reserva: item, accion: 'cancelar' });
+                    }}
+                    onNoShow={(item) => {
+                      setMensaje(null);
+                      setConfirmacion({ reserva: item, accion: 'no-show' });
+                    }}
+                  />
                 ))}
               </tbody>
             </table>

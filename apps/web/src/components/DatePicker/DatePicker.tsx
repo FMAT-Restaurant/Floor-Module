@@ -9,6 +9,8 @@ export interface DatePickerProps {
   readonly label: string;
   readonly value: string; // YYYY-MM-DD
   readonly onChange: (fecha: string) => void;
+  readonly minDate?: string;
+  readonly maxDate?: string;
   readonly required?: boolean;
   readonly error?: string;
   readonly 'aria-invalid'?: boolean;
@@ -22,6 +24,8 @@ export function DatePicker({
   label,
   value,
   onChange,
+  minDate,
+  maxDate,
   required,
   error,
   'aria-invalid': ariaInvalid,
@@ -70,11 +74,13 @@ export function DatePicker({
           name={name}
           type="date"
           value={value}
+          min={minDate}
+          max={maxDate}
           aria-invalid={ariaInvalid || Boolean(error)}
           onChange={(e) => onChange(e.target.value)}
           onClick={() => setIsOpen(true)}
           className={cn(
-            'h-control pl-3 pr-9 w-full bg-surface border border-border rounded-control text-sm text-text focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary cursor-pointer transition-colors',
+            'h-control pl-3 pr-11 w-full bg-surface border border-border rounded-control text-sm text-text focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary cursor-pointer transition-colors',
             '[&::-webkit-calendar-picker-indicator]:opacity-0 [&::-webkit-calendar-picker-indicator]:pointer-events-none',
             error && 'border-red-500 focus:border-red-500 focus:ring-red-500',
             inputClassName,
@@ -89,7 +95,7 @@ export function DatePicker({
             e.stopPropagation();
             setIsOpen((prev) => !prev);
           }}
-          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-primary hover:text-primary-hover p-0.5 rounded transition-colors focus:outline-none"
+          className="absolute right-0 inset-y-0 h-control w-10 inline-flex items-center justify-center text-primary hover:text-primary-hover rounded-control transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
           <CalendarIcon className="w-4 h-4 shrink-0" aria-hidden="true" />
         </button>
@@ -108,6 +114,8 @@ export function DatePicker({
         >
           <Calendar
             value={value}
+            minDate={minDate}
+            maxDate={maxDate}
             onChange={(nuevaFecha) => {
               onChange(nuevaFecha);
               setIsOpen(false);

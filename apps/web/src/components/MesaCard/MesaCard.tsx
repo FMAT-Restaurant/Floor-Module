@@ -146,13 +146,13 @@ export function MesaCard({
         {/* Identificador y capacidad */}
         <div>
           <h3 className="text-lg font-bold text-ink">Mesa {mesa.numeroMesa}</h3>
-          <div className="flex items-center gap-2 text-sm text-muted mt-1">
-            <span className="inline-flex items-center gap-1">
-              <Users className="w-4 h-4 text-muted" aria-hidden="true" />
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm text-muted mt-1">
+            <span className="inline-flex items-center gap-1 whitespace-nowrap">
+              <Users className="w-4 h-4 text-muted shrink-0" aria-hidden="true" />
               <span>{mesa.capacidad} personas</span>
             </span>
-            <span>·</span>
-            <span>{mesa.zona}</span>
+            <span aria-hidden="true">·</span>
+            <span className="truncate">{mesa.zona}</span>
           </div>
           <p className="flex items-center gap-2 text-sm text-muted mt-2">
             <UserRound className="w-4 h-4 shrink-0" aria-hidden="true" />

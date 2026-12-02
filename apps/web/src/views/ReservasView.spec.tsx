@@ -420,5 +420,16 @@ describe('FE-007 · Vista de Agenda y Disponibilidad de Reservas (ReservasView)'
       ).toBeInTheDocument();
       expect(screen.getByTestId('buscador-disponibilidad')).toBeInTheDocument();
     });
+
+    it('UX H-02: las pestañas de estado de reservas cumplen min-h-control (≥ 40px)', async () => {
+      renderReservasView({ initialFecha: FECHA_FIXTURE });
+      await screen.findByRole('table', { name: 'Agenda de reservas' });
+      const tablist = screen.getByRole('tablist', { name: 'Filtrar reservas por estado' });
+      const tabs = within(tablist).getAllByRole('tab');
+      expect(tabs).toHaveLength(5);
+      for (const tab of tabs) {
+        expect(tab.className).toContain('min-h-control');
+      }
+    });
   });
 });
