@@ -38,14 +38,14 @@ export const liberarUnionResponseSchema = z.object({
 });
 
 export const listarUnionesQuerySchema = z.object({
-  estado: z.nativeEnum(EstadoUnion).optional().default(EstadoUnion.ACTIVA),
+  estado: z.enum(EstadoUnion).optional().default(EstadoUnion.ACTIVA),
 });
 
 export const unionDtoSchema = z.object({
   unionId: uuidSchema,
   zona: zonaSchema,
   mesasIds: z.array(uuidSchema),
-  estado: z.nativeEnum(EstadoUnion),
+  estado: z.enum(EstadoUnion),
   fechaCreacion: z.string(),
   fechaDisolucion: z.string().nullable(),
 });

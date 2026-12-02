@@ -30,7 +30,7 @@ export const actualizarEstadoMesaSchema = z
 
 export const actualizarEstadoMesaResponseSchema = z.object({
   mesaId: uuidSchema,
-  estado: z.nativeEnum(EstadoMesa),
+  estado: z.enum(EstadoMesa),
 });
 
 export type OcuparMesaRequestDto = z.infer<typeof ocuparMesaSchema>;

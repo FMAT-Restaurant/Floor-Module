@@ -7,12 +7,16 @@
   },
   "servers": [
     {
-      "url": "/sala",
-      "description": "API Gateway base path para el microservicio de Sala"
+      "url": "http://localhost:8000",
+      "description": "API Gateway (Kong) — prefijo canónico /api/v1/floor"
     },
     {
-      "url": "http://localhost:3001",
-      "description": "Entorno de desarrollo local directo"
+      "url": "http://localhost:5174",
+      "description": "Proxy Nginx local standalone (/api/v1/floor y alias /sala)"
+    },
+    {
+      "url": "http://localhost:8085",
+      "description": "Puerto interno del microservicio de Sala (red Docker / desarrollo local)"
     }
   ],
   "security": [
@@ -51,25 +55,15 @@
     }
   ],
   "paths": {
-    "/sala/mesas": {
+    "/api/v1/floor/mesas": {
       "get": {
-        "tags": ["Mesas"],
+        "tags": [
+          "Mesas"
+        ],
         "summary": "Consultar mesas",
         "description": "Obtiene el listado de mesas con filtros opcionales por zona, estado o inactivas.",
         "operationId": "listarMesas",
         "parameters": [
-          {
-            "$ref": "#/components/parameters/HeaderUserId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderStaffId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserRoles"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderPasswordTemporary"
-          },
           {
             "name": "zona",
             "in": "query",
@@ -87,7 +81,11 @@
             "required": false,
             "schema": {
               "type": "string",
-              "enum": ["Libre", "Ocupada", "Limpieza pendiente"]
+              "enum": [
+                "Libre",
+                "Ocupada",
+                "Limpieza pendiente"
+              ]
             },
             "description": "Filtrar por estado físico"
           },
@@ -125,24 +123,12 @@
         }
       },
       "post": {
-        "tags": ["Mesas"],
+        "tags": [
+          "Mesas"
+        ],
         "summary": "Crear mesa",
         "description": "Registra una nueva mesa física en el plano.",
         "operationId": "crearMesa",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/HeaderUserId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderStaffId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserRoles"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderPasswordTemporary"
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -191,26 +177,14 @@
         }
       }
     },
-    "/sala/mesas/estado-en-vivo": {
+    "/api/v1/floor/mesas/estado-en-vivo": {
       "get": {
-        "tags": ["Mesas"],
+        "tags": [
+          "Mesas"
+        ],
         "summary": "Consultar estado en vivo de mesas",
         "description": "Obtiene el estado completo en tiempo real de todas las mesas para el plano de sala.",
         "operationId": "listarMesasEnVivo",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/HeaderUserId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderStaffId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserRoles"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderPasswordTemporary"
-          }
-        ],
         "responses": {
           "200": {
             "description": "Estado en vivo de mesas",
@@ -234,26 +208,14 @@
         }
       }
     },
-    "/sala/mesas/mias": {
+    "/api/v1/floor/mesas/mias": {
       "get": {
-        "tags": ["Mesas"],
-        "summary": "Consultar mis mesas asignadas",
-        "description": "Obtiene el estado en vivo de las mesas activas cuya asignación vigente pertenece al usuario autenticado (claim sub / cabecera X-User-Id).",
-        "operationId": "listarMisMesas",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/HeaderUserId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderStaffId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserRoles"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderPasswordTemporary"
-          }
+        "tags": [
+          "Mesas"
         ],
+        "summary": "Consultar mis mesas asignadas",
+        "description": "Obtiene el estado en vivo de las mesas activas cuya asignación vigente pertenece al usuario autenticado (claim sub del JWT).",
+        "operationId": "listarMisMesas",
         "responses": {
           "200": {
             "description": "Mesas activas asignadas al mesero autenticado",
@@ -277,9 +239,11 @@
         }
       }
     },
-    "/sala/mesas/{mesaId}": {
+    "/api/v1/floor/mesas/{mesaId}": {
       "get": {
-        "tags": ["Mesas"],
+        "tags": [
+          "Mesas"
+        ],
         "summary": "Consultar detalle de mesa",
         "operationId": "obtenerMesaPorId",
         "parameters": [
@@ -291,18 +255,6 @@
               "type": "string",
               "format": "uuid"
             }
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderStaffId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserRoles"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderPasswordTemporary"
           }
         ],
         "responses": {
@@ -328,7 +280,9 @@
         }
       },
       "patch": {
-        "tags": ["Mesas"],
+        "tags": [
+          "Mesas"
+        ],
         "summary": "Actualizar mesa",
         "operationId": "actualizarMesa",
         "parameters": [
@@ -340,18 +294,6 @@
               "type": "string",
               "format": "uuid"
             }
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderStaffId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserRoles"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderPasswordTemporary"
           }
         ],
         "requestBody": {
@@ -393,7 +335,9 @@
         }
       },
       "delete": {
-        "tags": ["Mesas"],
+        "tags": [
+          "Mesas"
+        ],
         "summary": "Desactivar mesa",
         "operationId": "desactivarMesa",
         "parameters": [
@@ -405,18 +349,6 @@
               "type": "string",
               "format": "uuid"
             }
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderStaffId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserRoles"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderPasswordTemporary"
           }
         ],
         "responses": {
@@ -445,9 +377,11 @@
         }
       }
     },
-    "/sala/mesas/{mesaId}/ocupar": {
+    "/api/v1/floor/mesas/{mesaId}/ocupar": {
       "post": {
-        "tags": ["Ciclo Operativo"],
+        "tags": [
+          "Ciclo Operativo"
+        ],
         "summary": "Ocupar mesa física",
         "description": "Transiciona una mesa a Ocupada, asocia mesero y emite evento de inicio de dining session.",
         "operationId": "ocuparMesa",
@@ -460,18 +394,6 @@
               "type": "string",
               "format": "uuid"
             }
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderStaffId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserRoles"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderPasswordTemporary"
           }
         ],
         "requestBody": {
@@ -520,9 +442,11 @@
         }
       }
     },
-    "/sala/mesas/{mesaId}/estado": {
+    "/api/v1/floor/mesas/{mesaId}/estado": {
       "patch": {
-        "tags": ["Ciclo Operativo"],
+        "tags": [
+          "Ciclo Operativo"
+        ],
         "summary": "Cambiar estado físico de mesa",
         "description": "Transición controlada entre Libre y Limpieza pendiente.",
         "operationId": "actualizarEstadoMesa",
@@ -535,18 +459,6 @@
               "type": "string",
               "format": "uuid"
             }
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderStaffId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserRoles"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderPasswordTemporary"
           }
         ],
         "requestBody": {
@@ -588,9 +500,11 @@
         }
       }
     },
-    "/sala/mesas/{mesaId}/mesero": {
+    "/api/v1/floor/mesas/{mesaId}/mesero": {
       "put": {
-        "tags": ["Meseros"],
+        "tags": [
+          "Meseros"
+        ],
         "summary": "Asignar mesero a mesa",
         "operationId": "asignarMeseroAMesa",
         "parameters": [
@@ -602,18 +516,6 @@
               "type": "string",
               "format": "uuid"
             }
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderStaffId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserRoles"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderPasswordTemporary"
           }
         ],
         "requestBody": {
@@ -652,24 +554,14 @@
         }
       }
     },
-    "/sala/asignaciones": {
+    "/api/v1/floor/asignaciones": {
       "get": {
-        "tags": ["Meseros"],
+        "tags": [
+          "Meseros"
+        ],
         "summary": "Listar asignaciones de mesero",
         "operationId": "listarAsignaciones",
         "parameters": [
-          {
-            "$ref": "#/components/parameters/HeaderUserId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderStaffId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserRoles"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderPasswordTemporary"
-          },
           {
             "name": "meseroId",
             "in": "query",
@@ -712,24 +604,14 @@
         }
       }
     },
-    "/sala/reservas": {
+    "/api/v1/floor/reservas": {
       "get": {
-        "tags": ["Reservas"],
+        "tags": [
+          "Reservas"
+        ],
         "summary": "Listar reservas",
         "operationId": "listarReservas",
         "parameters": [
-          {
-            "$ref": "#/components/parameters/HeaderUserId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderStaffId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserRoles"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderPasswordTemporary"
-          },
           {
             "name": "fecha",
             "in": "query",
@@ -754,7 +636,12 @@
             "required": false,
             "schema": {
               "type": "string",
-              "enum": ["Confirmada", "Cancelada", "Completada", "No-show"]
+              "enum": [
+                "Confirmada",
+                "Cancelada",
+                "Completada",
+                "No-show"
+              ]
             }
           }
         ],
@@ -781,23 +668,11 @@
         }
       },
       "post": {
-        "tags": ["Reservas"],
+        "tags": [
+          "Reservas"
+        ],
         "summary": "Crear reserva",
         "operationId": "crearReserva",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/HeaderUserId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderStaffId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserRoles"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderPasswordTemporary"
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -849,24 +724,14 @@
         }
       }
     },
-    "/sala/reservas/disponibilidad": {
+    "/api/v1/floor/reservas/disponibilidad": {
       "get": {
-        "tags": ["Reservas"],
+        "tags": [
+          "Reservas"
+        ],
         "summary": "Consultar disponibilidad para reserva",
         "operationId": "consultarDisponibilidad",
         "parameters": [
-          {
-            "$ref": "#/components/parameters/HeaderUserId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderStaffId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserRoles"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderPasswordTemporary"
-          },
           {
             "name": "fecha",
             "in": "query",
@@ -931,9 +796,53 @@
         }
       }
     },
-    "/sala/reservas/{reservaId}": {
+    "/api/v1/floor/reservas/{reservaId}": {
+      "get": {
+        "tags": [
+          "Reservas"
+        ],
+        "summary": "Consultar detalle de reserva",
+        "operationId": "obtenerReservaPorId",
+        "parameters": [
+          {
+            "name": "reservaId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Reserva encontrada",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReservaDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
       "patch": {
-        "tags": ["Reservas"],
+        "tags": [
+          "Reservas"
+        ],
         "summary": "Modificar reserva",
         "operationId": "actualizarReserva",
         "parameters": [
@@ -945,18 +854,6 @@
               "type": "string",
               "format": "uuid"
             }
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderStaffId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserRoles"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderPasswordTemporary"
           }
         ],
         "requestBody": {
@@ -996,11 +893,58 @@
             "$ref": "#/components/responses/Conflict"
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "Reservas"
+        ],
+        "summary": "Cancelar reserva (alias REST DELETE)",
+        "operationId": "eliminarReserva",
+        "parameters": [
+          {
+            "name": "reservaId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Reserva cancelada exitosamente",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReservaDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
       }
     },
-    "/sala/reservas/{reservaId}/cancelar": {
+    "/api/v1/floor/reservas/{reservaId}/cancelar": {
       "post": {
-        "tags": ["Reservas"],
+        "tags": [
+          "Reservas"
+        ],
         "summary": "Cancelar reserva",
         "operationId": "cancelarReserva",
         "parameters": [
@@ -1012,18 +956,6 @@
               "type": "string",
               "format": "uuid"
             }
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderStaffId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserRoles"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderPasswordTemporary"
           }
         ],
         "responses": {
@@ -1052,10 +984,13 @@
         }
       }
     },
-    "/sala/reservas/{reservaId}/no-show": {
+    "/api/v1/floor/reservas/{reservaId}/no-show": {
       "post": {
-        "tags": ["Reservas"],
+        "tags": [
+          "Reservas"
+        ],
         "summary": "Marcar no-show en reserva",
+        "description": "Marca la reserva como No-show una vez transcurrida la tolerancia mínima (RESERVA_NO_SHOW_TOLERANCIA_MINUTOS, default 15 min) tras horaInicio.",
         "operationId": "marcarNoShowReserva",
         "parameters": [
           {
@@ -1066,18 +1001,6 @@
               "type": "string",
               "format": "uuid"
             }
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderStaffId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserRoles"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderPasswordTemporary"
           }
         ],
         "responses": {
@@ -1106,31 +1029,24 @@
         }
       }
     },
-    "/sala/mesas/uniones": {
+    "/api/v1/floor/mesas/uniones": {
       "get": {
-        "tags": ["Uniones"],
+        "tags": [
+          "Uniones"
+        ],
         "summary": "Listar uniones de mesas",
         "operationId": "listarUniones",
         "parameters": [
-          {
-            "$ref": "#/components/parameters/HeaderUserId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderStaffId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserRoles"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderPasswordTemporary"
-          },
           {
             "name": "estado",
             "in": "query",
             "required": false,
             "schema": {
               "type": "string",
-              "enum": ["Activa", "Disuelta"],
+              "enum": [
+                "Activa",
+                "Disuelta"
+              ],
               "default": "Activa"
             }
           }
@@ -1158,23 +1074,11 @@
         }
       },
       "post": {
-        "tags": ["Uniones"],
+        "tags": [
+          "Uniones"
+        ],
         "summary": "Crear unión atómica de mesas",
         "operationId": "crearUnion",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/HeaderUserId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderStaffId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserRoles"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderPasswordTemporary"
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1209,7 +1113,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "Conflicto por mesa no disponible, zona incompatible, sobrecupo o reserva próxima",
+            "description": "Conflicto por zona incompatible, mesa no disponible, mesa en unión, sobrecupo o reserva próxima",
             "content": {
               "application/json": {
                 "schema": {
@@ -1221,9 +1125,11 @@
         }
       }
     },
-    "/sala/mesas/uniones/{unionId}/liberar": {
+    "/api/v1/floor/mesas/uniones/{unionId}/liberar": {
       "post": {
-        "tags": ["Uniones"],
+        "tags": [
+          "Uniones"
+        ],
         "summary": "Liberar / disolver unión de mesas",
         "operationId": "liberarUnion",
         "parameters": [
@@ -1235,18 +1141,6 @@
               "type": "string",
               "format": "uuid"
             }
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderStaffId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserRoles"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderPasswordTemporary"
           }
         ],
         "responses": {
@@ -1275,31 +1169,26 @@
         }
       }
     },
-    "/sala/espera": {
+    "/api/v1/floor/espera": {
       "get": {
-        "tags": ["Lista de Espera"],
+        "tags": [
+          "Lista de Espera"
+        ],
         "summary": "Listar comensales en espera",
         "operationId": "listarEspera",
         "parameters": [
-          {
-            "$ref": "#/components/parameters/HeaderUserId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderStaffId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserRoles"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderPasswordTemporary"
-          },
           {
             "name": "estado",
             "in": "query",
             "required": false,
             "schema": {
               "type": "string",
-              "enum": ["En espera", "Notificado", "Sentado", "Cancelado"]
+              "enum": [
+                "En espera",
+                "Notificado",
+                "Sentado",
+                "Cancelado"
+              ]
             }
           }
         ],
@@ -1326,23 +1215,11 @@
         }
       },
       "post": {
-        "tags": ["Lista de Espera"],
+        "tags": [
+          "Lista de Espera"
+        ],
         "summary": "Registrar comensal en lista de espera",
         "operationId": "crearEspera",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/HeaderUserId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderStaffId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserRoles"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderPasswordTemporary"
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1376,9 +1253,11 @@
         }
       }
     },
-    "/sala/espera/{esperaId}/estado": {
+    "/api/v1/floor/espera/{esperaId}/estado": {
       "patch": {
-        "tags": ["Lista de Espera"],
+        "tags": [
+          "Lista de Espera"
+        ],
         "summary": "Actualizar estado de comensal en espera",
         "operationId": "actualizarEstadoEspera",
         "parameters": [
@@ -1390,18 +1269,6 @@
               "type": "string",
               "format": "uuid"
             }
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderStaffId"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderUserRoles"
-          },
-          {
-            "$ref": "#/components/parameters/HeaderPasswordTemporary"
           }
         ],
         "requestBody": {
@@ -1445,9 +1312,36 @@
     },
     "/health": {
       "get": {
-        "tags": ["Operación"],
+        "tags": [
+          "Operación"
+        ],
         "summary": "Verificar salud del microservicio",
         "operationId": "verificarSalud",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Servicio operando correctamente",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthDto"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Alguna dependencia crítica (Base de Datos o RabbitMQ) se encuentra inactiva"
+          }
+        }
+      }
+    },
+    "/api/v1/floor/health": {
+      "get": {
+        "tags": [
+          "Operación"
+        ],
+        "summary": "Verificar salud del microservicio vía prefijo perimetral",
+        "operationId": "verificarSaludPerimetral",
         "security": [],
         "responses": {
           "200": {
@@ -1518,7 +1412,10 @@
         "required": false,
         "schema": {
           "type": "string",
-          "enum": ["true", "false"]
+          "enum": [
+            "true",
+            "false"
+          ]
         },
         "description": "Indicador de contraseña provisional en texto (true | false). Si es true, el Gateway rechaza con 403 PASSWORD_CHANGE_REQUIRED"
       }
@@ -1621,7 +1518,11 @@
     "schemas": {
       "ApiErrorResponse": {
         "type": "object",
-        "required": ["statusCode", "code", "message"],
+        "required": [
+          "statusCode",
+          "code",
+          "message"
+        ],
         "properties": {
           "statusCode": {
             "type": "integer",
@@ -1649,7 +1550,11 @@
       },
       "GatewayAuthHeaders": {
         "type": "object",
-        "required": ["x-user-id", "x-staff-id", "x-user-roles"],
+        "required": [
+          "x-user-id",
+          "x-staff-id",
+          "x-user-roles"
+        ],
         "properties": {
           "x-user-id": {
             "type": "string",
@@ -1666,7 +1571,10 @@
           },
           "x-password-temporary": {
             "type": "string",
-            "enum": ["true", "false"]
+            "enum": [
+              "true",
+              "false"
+            ]
           }
         }
       },
@@ -1701,7 +1609,11 @@
           },
           "estadoFisico": {
             "type": "string",
-            "enum": ["Libre", "Ocupada", "Limpieza pendiente"]
+            "enum": [
+              "Libre",
+              "Ocupada",
+              "Limpieza pendiente"
+            ]
           },
           "unionId": {
             "type": "string",
@@ -1720,10 +1632,18 @@
           },
           {
             "type": "object",
-            "required": ["tieneReservaProxima", "ocupadaDesde", "meseroId"],
+            "required": [
+              "tieneReservaProxima",
+              "ocupadaDesde",
+              "meseroId"
+            ],
             "properties": {
               "tieneReservaProxima": {
                 "type": "boolean"
+              },
+              "ventanaReservaProximaMinutos": {
+                "type": "integer",
+                "minimum": 1
               },
               "ocupadaDesde": {
                 "type": "string",
@@ -1741,7 +1661,11 @@
       },
       "CrearMesaRequestDto": {
         "type": "object",
-        "required": ["numeroMesa", "capacidad", "zona"],
+        "required": [
+          "numeroMesa",
+          "capacidad",
+          "zona"
+        ],
         "additionalProperties": false,
         "properties": {
           "numeroMesa": {
@@ -1780,7 +1704,10 @@
       },
       "OcuparMesaRequestDto": {
         "type": "object",
-        "required": ["comensales", "meseroId"],
+        "required": [
+          "comensales",
+          "meseroId"
+        ],
         "additionalProperties": false,
         "properties": {
           "comensales": {
@@ -1809,7 +1736,11 @@
       },
       "OcuparMesaResponseDto": {
         "type": "object",
-        "required": ["mesaId", "estado", "sessionId"],
+        "required": [
+          "mesaId",
+          "estado",
+          "sessionId"
+        ],
         "properties": {
           "mesaId": {
             "type": "string",
@@ -1817,7 +1748,9 @@
           },
           "estado": {
             "type": "string",
-            "enum": ["Ocupada"]
+            "enum": [
+              "Ocupada"
+            ]
           },
           "sessionId": {
             "type": "string",
@@ -1833,18 +1766,26 @@
       },
       "ActualizarEstadoMesaRequestDto": {
         "type": "object",
-        "required": ["estado"],
+        "required": [
+          "estado"
+        ],
         "additionalProperties": false,
         "properties": {
           "estado": {
             "type": "string",
-            "enum": ["Limpieza pendiente", "Libre"]
+            "enum": [
+              "Limpieza pendiente",
+              "Libre"
+            ]
           }
         }
       },
       "ActualizarEstadoMesaResponseDto": {
         "type": "object",
-        "required": ["mesaId", "estado"],
+        "required": [
+          "mesaId",
+          "estado"
+        ],
         "properties": {
           "mesaId": {
             "type": "string",
@@ -1852,13 +1793,19 @@
           },
           "estado": {
             "type": "string",
-            "enum": ["Libre", "Ocupada", "Limpieza pendiente"]
+            "enum": [
+              "Libre",
+              "Ocupada",
+              "Limpieza pendiente"
+            ]
           }
         }
       },
       "AsignarMeseroRequestDto": {
         "type": "object",
-        "required": ["meseroId"],
+        "required": [
+          "meseroId"
+        ],
         "additionalProperties": false,
         "properties": {
           "meseroId": {
@@ -1906,7 +1853,14 @@
       },
       "CrearReservaRequestDto": {
         "type": "object",
-        "required": ["mesaId", "fecha", "horaInicio", "duracion", "cantidadPersonas", "cliente"],
+        "required": [
+          "mesaId",
+          "fecha",
+          "horaInicio",
+          "duracion",
+          "cantidadPersonas",
+          "cliente"
+        ],
         "additionalProperties": false,
         "properties": {
           "mesaId": {
@@ -1932,7 +1886,10 @@
           },
           "cliente": {
             "type": "object",
-            "required": ["nombre", "tel"],
+            "required": [
+              "nombre",
+              "tel"
+            ],
             "additionalProperties": false,
             "properties": {
               "nombre": {
@@ -1950,7 +1907,11 @@
       },
       "CrearReservaResponseDto": {
         "type": "object",
-        "required": ["reservaId", "mesaId", "estado"],
+        "required": [
+          "reservaId",
+          "mesaId",
+          "estado"
+        ],
         "properties": {
           "reservaId": {
             "type": "string",
@@ -1962,7 +1923,9 @@
           },
           "estado": {
             "type": "string",
-            "enum": ["Confirmada"]
+            "enum": [
+              "Confirmada"
+            ]
           }
         }
       },
@@ -2042,13 +2005,22 @@
           },
           "estado": {
             "type": "string",
-            "enum": ["Confirmada", "Cancelada", "Completada", "No-show"]
+            "enum": [
+              "Confirmada",
+              "Cancelada",
+              "Completada",
+              "No-show"
+            ]
           }
         }
       },
       "CrearUnionRequestDto": {
         "type": "object",
-        "required": ["mesasIds", "totalPersonas", "meseroId"],
+        "required": [
+          "mesasIds",
+          "totalPersonas",
+          "meseroId"
+        ],
         "additionalProperties": false,
         "properties": {
           "mesasIds": {
@@ -2078,7 +2050,12 @@
       },
       "CrearUnionResponseDto": {
         "type": "object",
-        "required": ["unionId", "mesasIds", "estado", "sessionId"],
+        "required": [
+          "unionId",
+          "mesasIds",
+          "estado",
+          "sessionId"
+        ],
         "properties": {
           "unionId": {
             "type": "string",
@@ -2093,7 +2070,9 @@
           },
           "estado": {
             "type": "string",
-            "enum": ["Ocupada"]
+            "enum": [
+              "Ocupada"
+            ]
           },
           "sessionId": {
             "type": "string",
@@ -2103,7 +2082,10 @@
       },
       "LiberarUnionResponseDto": {
         "type": "object",
-        "required": ["mesasIds", "estado"],
+        "required": [
+          "mesasIds",
+          "estado"
+        ],
         "properties": {
           "mesasIds": {
             "type": "array",
@@ -2114,13 +2096,22 @@
           },
           "estado": {
             "type": "string",
-            "enum": ["Limpieza pendiente"]
+            "enum": [
+              "Limpieza pendiente"
+            ]
           }
         }
       },
       "UnionDto": {
         "type": "object",
-        "required": ["unionId", "zona", "mesasIds", "estado", "fechaCreacion", "fechaDisolucion"],
+        "required": [
+          "unionId",
+          "zona",
+          "mesasIds",
+          "estado",
+          "fechaCreacion",
+          "fechaDisolucion"
+        ],
         "properties": {
           "unionId": {
             "type": "string",
@@ -2140,7 +2131,10 @@
           },
           "estado": {
             "type": "string",
-            "enum": ["Activa", "Disuelta"]
+            "enum": [
+              "Activa",
+              "Disuelta"
+            ]
           },
           "fechaCreacion": {
             "type": "string",
@@ -2155,7 +2149,11 @@
       },
       "CrearEsperaRequestDto": {
         "type": "object",
-        "required": ["nombreCliente", "telefonoContacto", "cantidadPersonas"],
+        "required": [
+          "nombreCliente",
+          "telefonoContacto",
+          "cantidadPersonas"
+        ],
         "additionalProperties": false,
         "properties": {
           "nombreCliente": {
@@ -2175,12 +2173,18 @@
       },
       "ActualizarEstadoEsperaRequestDto": {
         "type": "object",
-        "required": ["estado"],
+        "required": [
+          "estado"
+        ],
         "additionalProperties": false,
         "properties": {
           "estado": {
             "type": "string",
-            "enum": ["Sentado", "Cancelado", "En espera"]
+            "enum": [
+              "Sentado",
+              "Cancelado",
+              "En espera"
+            ]
           }
         }
       },
@@ -2219,7 +2223,12 @@
           },
           "estado": {
             "type": "string",
-            "enum": ["En espera", "Notificado", "Sentado", "Cancelado"]
+            "enum": [
+              "En espera",
+              "Notificado",
+              "Sentado",
+              "Cancelado"
+            ]
           },
           "idMesaAsignada": {
             "type": "string",
@@ -2230,7 +2239,11 @@
       },
       "HealthDto": {
         "type": "object",
-        "required": ["status", "db", "broker"],
+        "required": [
+          "status",
+          "db",
+          "broker"
+        ],
         "properties": {
           "status": {
             "type": "string",

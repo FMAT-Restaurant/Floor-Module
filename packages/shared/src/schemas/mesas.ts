@@ -32,8 +32,8 @@ export const actualizarMesaSchema = z
   );
 
 export const listarMesasQuerySchema = z.object({
-  zona: z.string().trim().min(1).optional(),
-  estado: z.nativeEnum(EstadoMesa).optional(),
+  zona: zonaSchema.optional(),
+  estado: z.enum(EstadoMesa).optional(),
   incluirInactivas: booleanQuerySchema.optional().default(false),
 });
 
@@ -42,7 +42,7 @@ export const mesaDtoSchema = z.object({
   numeroMesa: positiveIntSchema,
   capacidad: positiveIntSchema,
   zona: zonaSchema,
-  estadoFisico: z.nativeEnum(EstadoMesa),
+  estadoFisico: z.enum(EstadoMesa),
   unionId: uuidSchema.nullable(),
   activo: z.boolean(),
 });
@@ -51,6 +51,7 @@ export const mesaEnVivoDtoSchema = mesaDtoSchema.extend({
   tieneReservaProxima: z.boolean(),
   ocupadaDesde: z.string().nullable(),
   meseroId: uuidSchema.nullable(),
+  ventanaReservaProximaMinutos: positiveIntSchema.optional(),
 });
 
 export type MesaParamDto = z.infer<typeof mesaParamSchema>;

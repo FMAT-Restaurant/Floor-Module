@@ -17,7 +17,7 @@ export const crearEsperaSchema = z
   .strict();
 
 export const listarEsperaQuerySchema = z.object({
-  estado: z.nativeEnum(EstadoEspera).optional(),
+  estado: z.enum(EstadoEspera).optional(),
 });
 
 export const actualizarEstadoEsperaSchema = z
@@ -34,7 +34,7 @@ export const esperaDtoSchema = z.object({
   telefonoContacto: telefonoSchema,
   cantidadPersonas: positiveIntSchema,
   horaLlegada: z.string(),
-  estado: z.nativeEnum(EstadoEspera),
+  estado: z.enum(EstadoEspera),
   idMesaAsignada: uuidSchema.nullable(),
 });
 

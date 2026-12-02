@@ -41,13 +41,6 @@ const authResponses = {
   '403': forbiddenRef,
 } as const;
 
-const gatewayAuthHeaderRefs = [
-  { $ref: '#/components/parameters/HeaderUserId' },
-  { $ref: '#/components/parameters/HeaderStaffId' },
-  { $ref: '#/components/parameters/HeaderUserRoles' },
-  { $ref: '#/components/parameters/HeaderPasswordTemporary' },
-] as const;
-
 const uuidProperty = { type: 'string' as const, format: 'uuid' as const };
 const nullableUuidProperty = {
   type: 'string' as const,
@@ -80,12 +73,16 @@ export const openApiSpec = {
   },
   servers: [
     {
-      url: '/sala',
-      description: 'API Gateway base path para el microservicio de Sala',
+      url: 'http://localhost:8000',
+      description: 'API Gateway (Kong) — prefijo canónico /api/v1/floor',
     },
     {
-      url: 'http://localhost:3001',
-      description: 'Entorno de desarrollo local directo',
+      url: 'http://localhost:5174',
+      description: 'Proxy Nginx local standalone (/api/v1/floor y alias /sala)',
+    },
+    {
+      url: 'http://localhost:8085',
+      description: 'Puerto interno del microservicio de Sala (red Docker / desarrollo local)',
     },
   ],
   security: [
@@ -106,7 +103,7 @@ export const openApiSpec = {
     { name: 'Operación', description: 'Health check y estado de servicios' },
   ],
   paths: {
-    '/sala/mesas': {
+    '/api/v1/floor/mesas': {
       get: {
         tags: ['Mesas'],
         summary: 'Consultar mesas',
@@ -114,7 +111,6 @@ export const openApiSpec = {
           'Obtiene el listado de mesas con filtros opcionales por zona, estado o inactivas.',
         operationId: 'listarMesas',
         parameters: [
-          ...gatewayAuthHeaderRefs,
           {
             name: 'zona',
             in: 'query',
@@ -150,7 +146,6 @@ export const openApiSpec = {
         summary: 'Crear mesa',
         description: 'Registra una nueva mesa física en el plano.',
         operationId: 'crearMesa',
-        parameters: [...gatewayAuthHeaderRefs],
         requestBody: jsonRequestBody('#/components/schemas/CrearMesaRequestDto'),
         responses: {
           '201': jsonResponse('#/components/schemas/MesaDto', 'Mesa creada exitosamente'),
@@ -170,28 +165,26 @@ export const openApiSpec = {
         },
       },
     },
-    '/sala/mesas/estado-en-vivo': {
+    '/api/v1/floor/mesas/estado-en-vivo': {
       get: {
         tags: ['Mesas'],
         summary: 'Consultar estado en vivo de mesas',
         description:
           'Obtiene el estado completo en tiempo real de todas las mesas para el plano de sala.',
         operationId: 'listarMesasEnVivo',
-        parameters: [...gatewayAuthHeaderRefs],
         responses: {
           '200': jsonArrayResponse('#/components/schemas/MesaEnVivoDto', 'Estado en vivo de mesas'),
           ...authResponses,
         },
       },
     },
-    '/sala/mesas/mias': {
+    '/api/v1/floor/mesas/mias': {
       get: {
         tags: ['Mesas'],
         summary: 'Consultar mis mesas asignadas',
         description:
-          'Obtiene el estado en vivo de las mesas activas cuya asignación vigente pertenece al usuario autenticado (claim sub / cabecera X-User-Id).',
+          'Obtiene el estado en vivo de las mesas activas cuya asignación vigente pertenece al usuario autenticado (claim sub del JWT).',
         operationId: 'listarMisMesas',
-        parameters: [...gatewayAuthHeaderRefs],
         responses: {
           '200': jsonArrayResponse(
             '#/components/schemas/MesaEnVivoDto',
@@ -201,12 +194,12 @@ export const openApiSpec = {
         },
       },
     },
-    '/sala/mesas/{mesaId}': {
+    '/api/v1/floor/mesas/{mesaId}': {
       get: {
         tags: ['Mesas'],
         summary: 'Consultar detalle de mesa',
         operationId: 'obtenerMesaPorId',
-        parameters: [uuidPathParam('mesaId'), ...gatewayAuthHeaderRefs],
+        parameters: [uuidPathParam('mesaId')],
         responses: {
           '200': jsonResponse('#/components/schemas/MesaDto', 'Mesa encontrada'),
           ...authResponses,
@@ -217,7 +210,7 @@ export const openApiSpec = {
         tags: ['Mesas'],
         summary: 'Actualizar mesa',
         operationId: 'actualizarMesa',
-        parameters: [uuidPathParam('mesaId'), ...gatewayAuthHeaderRefs],
+        parameters: [uuidPathParam('mesaId')],
         requestBody: jsonRequestBody('#/components/schemas/ActualizarMesaRequestDto'),
         responses: {
           '200': jsonResponse('#/components/schemas/MesaDto', 'Mesa actualizada exitosamente'),
@@ -231,7 +224,7 @@ export const openApiSpec = {
         tags: ['Mesas'],
         summary: 'Desactivar mesa',
         operationId: 'desactivarMesa',
-        parameters: [uuidPathParam('mesaId'), ...gatewayAuthHeaderRefs],
+        parameters: [uuidPathParam('mesaId')],
         responses: {
           '204': { description: 'Mesa desactivada exitosamente' },
           ...authResponses,
@@ -243,14 +236,14 @@ export const openApiSpec = {
         },
       },
     },
-    '/sala/mesas/{mesaId}/ocupar': {
+    '/api/v1/floor/mesas/{mesaId}/ocupar': {
       post: {
         tags: ['Ciclo Operativo'],
         summary: 'Ocupar mesa física',
         description:
           'Transiciona una mesa a Ocupada, asocia mesero y emite evento de inicio de dining session.',
         operationId: 'ocuparMesa',
-        parameters: [uuidPathParam('mesaId'), ...gatewayAuthHeaderRefs],
+        parameters: [uuidPathParam('mesaId')],
         requestBody: jsonRequestBody('#/components/schemas/OcuparMesaRequestDto'),
         responses: {
           '200': jsonResponse(
@@ -267,13 +260,13 @@ export const openApiSpec = {
         },
       },
     },
-    '/sala/mesas/{mesaId}/estado': {
+    '/api/v1/floor/mesas/{mesaId}/estado': {
       patch: {
         tags: ['Ciclo Operativo'],
         summary: 'Cambiar estado físico de mesa',
         description: 'Transición controlada entre Libre y Limpieza pendiente.',
         operationId: 'actualizarEstadoMesa',
-        parameters: [uuidPathParam('mesaId'), ...gatewayAuthHeaderRefs],
+        parameters: [uuidPathParam('mesaId')],
         requestBody: jsonRequestBody('#/components/schemas/ActualizarEstadoMesaRequestDto'),
         responses: {
           '200': jsonResponse(
@@ -287,12 +280,12 @@ export const openApiSpec = {
         },
       },
     },
-    '/sala/mesas/{mesaId}/mesero': {
+    '/api/v1/floor/mesas/{mesaId}/mesero': {
       put: {
         tags: ['Meseros'],
         summary: 'Asignar mesero a mesa',
         operationId: 'asignarMeseroAMesa',
-        parameters: [uuidPathParam('mesaId'), ...gatewayAuthHeaderRefs],
+        parameters: [uuidPathParam('mesaId')],
         requestBody: jsonRequestBody('#/components/schemas/AsignarMeseroRequestDto'),
         responses: {
           '200': jsonResponse('#/components/schemas/AsignacionDto', 'Mesero asignado exitosamente'),
@@ -302,13 +295,12 @@ export const openApiSpec = {
         },
       },
     },
-    '/sala/asignaciones': {
+    '/api/v1/floor/asignaciones': {
       get: {
         tags: ['Meseros'],
         summary: 'Listar asignaciones de mesero',
         operationId: 'listarAsignaciones',
         parameters: [
-          ...gatewayAuthHeaderRefs,
           {
             name: 'meseroId',
             in: 'query',
@@ -328,13 +320,12 @@ export const openApiSpec = {
         },
       },
     },
-    '/sala/reservas': {
+    '/api/v1/floor/reservas': {
       get: {
         tags: ['Reservas'],
         summary: 'Listar reservas',
         operationId: 'listarReservas',
         parameters: [
-          ...gatewayAuthHeaderRefs,
           {
             name: 'fecha',
             in: 'query',
@@ -363,7 +354,6 @@ export const openApiSpec = {
         tags: ['Reservas'],
         summary: 'Crear reserva',
         operationId: 'crearReserva',
-        parameters: [...gatewayAuthHeaderRefs],
         requestBody: jsonRequestBody('#/components/schemas/CrearReservaRequestDto'),
         responses: {
           '201': jsonResponse(
@@ -387,13 +377,12 @@ export const openApiSpec = {
         },
       },
     },
-    '/sala/reservas/disponibilidad': {
+    '/api/v1/floor/reservas/disponibilidad': {
       get: {
         tags: ['Reservas'],
         summary: 'Consultar disponibilidad para reserva',
         operationId: 'consultarDisponibilidad',
         parameters: [
-          ...gatewayAuthHeaderRefs,
           {
             name: 'fecha',
             in: 'query',
@@ -429,12 +418,24 @@ export const openApiSpec = {
         },
       },
     },
-    '/sala/reservas/{reservaId}': {
+    '/api/v1/floor/reservas/{reservaId}': {
+      get: {
+        tags: ['Reservas'],
+        summary: 'Consultar detalle de reserva',
+        operationId: 'obtenerReservaPorId',
+        parameters: [uuidPathParam('reservaId')],
+        responses: {
+          '200': jsonResponse('#/components/schemas/ReservaDto', 'Reserva encontrada'),
+          '400': badRequestRef,
+          ...authResponses,
+          '404': notFoundRef,
+        },
+      },
       patch: {
         tags: ['Reservas'],
         summary: 'Modificar reserva',
         operationId: 'actualizarReserva',
-        parameters: [uuidPathParam('reservaId'), ...gatewayAuthHeaderRefs],
+        parameters: [uuidPathParam('reservaId')],
         requestBody: jsonRequestBody('#/components/schemas/ActualizarReservaRequestDto'),
         responses: {
           '200': jsonResponse('#/components/schemas/ReservaDto', 'Reserva modificada exitosamente'),
@@ -444,13 +445,26 @@ export const openApiSpec = {
           '409': conflictRef,
         },
       },
+      delete: {
+        tags: ['Reservas'],
+        summary: 'Cancelar reserva (alias REST DELETE)',
+        operationId: 'eliminarReserva',
+        parameters: [uuidPathParam('reservaId')],
+        responses: {
+          '200': jsonResponse('#/components/schemas/ReservaDto', 'Reserva cancelada exitosamente'),
+          '400': badRequestRef,
+          ...authResponses,
+          '404': notFoundRef,
+          '409': conflictRef,
+        },
+      },
     },
-    '/sala/reservas/{reservaId}/cancelar': {
+    '/api/v1/floor/reservas/{reservaId}/cancelar': {
       post: {
         tags: ['Reservas'],
         summary: 'Cancelar reserva',
         operationId: 'cancelarReserva',
-        parameters: [uuidPathParam('reservaId'), ...gatewayAuthHeaderRefs],
+        parameters: [uuidPathParam('reservaId')],
         responses: {
           '200': jsonResponse('#/components/schemas/ReservaDto', 'Reserva cancelada exitosamente'),
           ...authResponses,
@@ -459,12 +473,14 @@ export const openApiSpec = {
         },
       },
     },
-    '/sala/reservas/{reservaId}/no-show': {
+    '/api/v1/floor/reservas/{reservaId}/no-show': {
       post: {
         tags: ['Reservas'],
         summary: 'Marcar no-show en reserva',
+        description:
+          'Marca la reserva como No-show una vez transcurrida la tolerancia mínima (RESERVA_NO_SHOW_TOLERANCIA_MINUTOS, default 15 min) tras horaInicio.',
         operationId: 'marcarNoShowReserva',
-        parameters: [uuidPathParam('reservaId'), ...gatewayAuthHeaderRefs],
+        parameters: [uuidPathParam('reservaId')],
         responses: {
           '200': jsonResponse('#/components/schemas/ReservaDto', 'Reserva marcada como No-show'),
           ...authResponses,
@@ -473,13 +489,12 @@ export const openApiSpec = {
         },
       },
     },
-    '/sala/mesas/uniones': {
+    '/api/v1/floor/mesas/uniones': {
       get: {
         tags: ['Uniones'],
         summary: 'Listar uniones de mesas',
         operationId: 'listarUniones',
         parameters: [
-          ...gatewayAuthHeaderRefs,
           {
             name: 'estado',
             in: 'query',
@@ -500,7 +515,6 @@ export const openApiSpec = {
         tags: ['Uniones'],
         summary: 'Crear unión atómica de mesas',
         operationId: 'crearUnion',
-        parameters: [...gatewayAuthHeaderRefs],
         requestBody: jsonRequestBody('#/components/schemas/CrearUnionRequestDto'),
         responses: {
           '201': jsonResponse(
@@ -512,18 +526,18 @@ export const openApiSpec = {
           '404': notFoundRef,
           '409': {
             description:
-              'Conflicto por mesa no disponible, zona incompatible, sobrecupo o reserva próxima',
+              'Conflicto por zona incompatible, mesa no disponible, mesa en unión, sobrecupo o reserva próxima',
             content: jsonContent({ $ref: '#/components/schemas/ApiErrorResponse' }),
           },
         },
       },
     },
-    '/sala/mesas/uniones/{unionId}/liberar': {
+    '/api/v1/floor/mesas/uniones/{unionId}/liberar': {
       post: {
         tags: ['Uniones'],
         summary: 'Liberar / disolver unión de mesas',
         operationId: 'liberarUnion',
-        parameters: [uuidPathParam('unionId'), ...gatewayAuthHeaderRefs],
+        parameters: [uuidPathParam('unionId')],
         responses: {
           '200': jsonResponse(
             '#/components/schemas/LiberarUnionResponseDto',
@@ -535,13 +549,12 @@ export const openApiSpec = {
         },
       },
     },
-    '/sala/espera': {
+    '/api/v1/floor/espera': {
       get: {
         tags: ['Lista de Espera'],
         summary: 'Listar comensales en espera',
         operationId: 'listarEspera',
         parameters: [
-          ...gatewayAuthHeaderRefs,
           {
             name: 'estado',
             in: 'query',
@@ -561,7 +574,6 @@ export const openApiSpec = {
         tags: ['Lista de Espera'],
         summary: 'Registrar comensal en lista de espera',
         operationId: 'crearEspera',
-        parameters: [...gatewayAuthHeaderRefs],
         requestBody: jsonRequestBody('#/components/schemas/CrearEsperaRequestDto'),
         responses: {
           '201': jsonResponse(
@@ -573,12 +585,12 @@ export const openApiSpec = {
         },
       },
     },
-    '/sala/espera/{esperaId}/estado': {
+    '/api/v1/floor/espera/{esperaId}/estado': {
       patch: {
         tags: ['Lista de Espera'],
         summary: 'Actualizar estado de comensal en espera',
         operationId: 'actualizarEstadoEspera',
-        parameters: [uuidPathParam('esperaId'), ...gatewayAuthHeaderRefs],
+        parameters: [uuidPathParam('esperaId')],
         requestBody: jsonRequestBody('#/components/schemas/ActualizarEstadoEsperaRequestDto'),
         responses: {
           '200': jsonResponse('#/components/schemas/EsperaDto', 'Estado actualizado exitosamente'),
@@ -594,6 +606,21 @@ export const openApiSpec = {
         tags: ['Operación'],
         summary: 'Verificar salud del microservicio',
         operationId: 'verificarSalud',
+        security: [],
+        responses: {
+          '200': jsonResponse('#/components/schemas/HealthDto', 'Servicio operando correctamente'),
+          '503': {
+            description:
+              'Alguna dependencia crítica (Base de Datos o RabbitMQ) se encuentra inactiva',
+          },
+        },
+      },
+    },
+    '/api/v1/floor/health': {
+      get: {
+        tags: ['Operación'],
+        summary: 'Verificar salud del microservicio vía prefijo perimetral',
+        operationId: 'verificarSaludPerimetral',
         security: [],
         responses: {
           '200': jsonResponse('#/components/schemas/HealthDto', 'Servicio operando correctamente'),
@@ -779,6 +806,7 @@ export const openApiSpec = {
             required: ['tieneReservaProxima', 'ocupadaDesde', 'meseroId'],
             properties: {
               tieneReservaProxima: { type: 'boolean' },
+              ventanaReservaProximaMinutos: positiveIntProperty,
               ocupadaDesde: nullableDateTimeProperty,
               meseroId: nullableUuidProperty,
             },
