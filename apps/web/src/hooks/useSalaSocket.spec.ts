@@ -5,6 +5,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { io, type Socket } from 'socket.io-client';
 import { EstadoMesa } from '@floor/shared';
 import { queryKeys } from '../api/queryKeys';
+import { PermisoSala } from '../auth/permissions';
+import { SalaAuthProvider } from '../context/SalaAuthProvider';
 import { SalaSocketProvider, useSalaSocket, getSalaSocketUrl, getAuthToken } from './useSalaSocket';
 
 interface ListenerMap {
@@ -148,7 +150,7 @@ describe('useSalaSocket & SalaSocketProvider', () => {
   });
 
   describe('2. Invalidación ante mesa.estado_actualizado', () => {
-    it('invalida queryKeys.mesas.enVivo y detail ante evento de cambio de estado', () => {
+    it('invalida queryKeys.mesas.all, enVivo, reservas, espera, uniones y detail ante cambio de estado (HALL-24)', () => {
       renderHook(() => useSalaSocket(), { wrapper: createWrapper() });
 
       act(() => {
@@ -161,10 +163,23 @@ describe('useSalaSocket & SalaSocketProvider', () => {
       });
 
       expect(queryClient.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: queryKeys.mesas.all,
+      });
+      expect(queryClient.invalidateQueries).toHaveBeenCalledWith({
         queryKey: queryKeys.mesas.enVivo(),
       });
       expect(queryClient.invalidateQueries).toHaveBeenCalledWith({
         queryKey: queryKeys.mesas.detail('mesa-101'),
+      });
+      expect(queryClient.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: queryKeys.reservas.all,
+      });
+      expect(queryClient.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: queryKeys.espera.all,
+      });
+      // Incluso con unionId === null (disolución de unión) se invalida uniones.all
+      expect(queryClient.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: queryKeys.uniones.all,
       });
     });
 
@@ -396,6 +411,64 @@ describe('useSalaSocket & SalaSocketProvider', () => {
         mockSocketInstance.emit('reconnect_attempt');
       });
       expect(result.current.isReconnecting).toBe(true);
+    });
+
+    it('HALL-05: emite joinRoom con las salas autorizadas por PBAC al conectar y reconectar', () => {
+      const meseroWrapper = ({ children }: { children: React.ReactNode }) =>
+        React.createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          React.createElement(SalaAuthProvider, {
+            enforcePermissions: true,
+            user: {
+              id: '550e8400-e29b-41d4-a716-446655440001',
+              roles: ['MESERO'],
+              permissions: [PermisoSala.TABLES_VIEW],
+            },
+            children: React.createElement(SalaSocketProvider, { queryClient }, children),
+          }),
+        );
+
+      renderHook(() => useSalaSocket(), { wrapper: meseroWrapper });
+
+      act(() => {
+        mockSocketInstance.emit('connect');
+      });
+
+      expect(mockSocketInstance.emit).toHaveBeenCalledWith('joinRoom', { salas: ['plano'] });
+      expect(queryClient.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: queryKeys.espera.all,
+      });
+      expect(queryClient.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: queryKeys.uniones.all,
+      });
+    });
+
+    it('HALL-05: suscribe a plano y recepcion cuando el usuario tiene permisos de ambos módulos', () => {
+      const hostWrapper = ({ children }: { children: React.ReactNode }) =>
+        React.createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          React.createElement(SalaAuthProvider, {
+            enforcePermissions: true,
+            user: {
+              id: '550e8400-e29b-41d4-a716-446655440002',
+              roles: ['HOST'],
+              permissions: [PermisoSala.TABLES_VIEW, PermisoSala.WAITLIST_ENTRIES_VIEW],
+            },
+            children: React.createElement(SalaSocketProvider, { queryClient }, children),
+          }),
+        );
+
+      renderHook(() => useSalaSocket(), { wrapper: hostWrapper });
+
+      act(() => {
+        mockSocketInstance.emit('connect');
+      });
+
+      expect(mockSocketInstance.emit).toHaveBeenCalledWith('joinRoom', {
+        salas: ['plano', 'recepcion'],
+      });
     });
   });
 

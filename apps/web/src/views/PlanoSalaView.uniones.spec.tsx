@@ -236,4 +236,34 @@ describe('PlanoSalaView · FE-009 uniones de mesas', () => {
       ),
     ).toBeInTheDocument();
   });
+
+  it('HALL-20: muestra ventana dinámica de reserva próxima al recibir 409 RESERVA_PROXIMA_PRESENTE en unión', async () => {
+    server.use(
+      http.post('*/sala/mesas/uniones', () =>
+        HttpResponse.json(
+          {
+            statusCode: 409,
+            code: 'RESERVA_PROXIMA_PRESENTE',
+            message: 'Reserva próxima detectada',
+            details: { ventanaMinutos: 45 },
+          },
+          { status: 409 },
+        ),
+      ),
+    );
+    renderPlano();
+    await entrarModoUnion();
+    fireEvent.click(cardButton(1));
+    fireEvent.click(cardButton(2));
+
+    const panel = screen.getByRole('region', { name: 'Unión de mesas' });
+    fireEvent.change(within(panel).getByLabelText('Mesero responsable'), {
+      target: { value: FIXTURE_MESERO_IDS.CARLOS },
+    });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Unir mesas' }));
+
+    expect(await within(panel).findByRole('alert')).toHaveTextContent(
+      'Una o más mesas tienen una reserva próxima (menos de 45 min). Puedes unirlas de todos modos.',
+    );
+  });
 });

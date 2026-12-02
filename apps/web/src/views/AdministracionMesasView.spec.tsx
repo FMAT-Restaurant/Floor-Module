@@ -451,4 +451,22 @@ describe('FE-006 · Administración de mesas (integración frontend + MSW)', () 
     expect(admin).toHaveFocus();
     expect(await table()).toBeInTheDocument();
   });
+
+  it('HALL-17g: usa botones nativos con aria-expanded para el menú de acciones y sin <summary role="button">', async () => {
+    renderPanel();
+    await table();
+
+    expect(document.querySelector('summary[role="button"]')).toBeNull();
+    const row = screen.getByTestId(`mesa-admin-row-${FIXTURE_MESA_IDS.MESA_1}`);
+    const trigger = within(row).getByRole('button', { name: 'Acciones de Mesa 1' });
+    expect(trigger.tagName).toBe('BUTTON');
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+
+    fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+
+    fireEvent.keyDown(trigger, { key: 'Escape' });
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(trigger).toHaveFocus();
+  });
 });

@@ -2,7 +2,12 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClientProvider, QueryClient } from '@tanstack/react-query';
 import { describe, it, expect, beforeAll, afterEach, afterAll, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
-import { EstadoMesa, FIXTURE_MESERO_IDS, type MesaEnVivoDto } from '@floor/shared';
+import {
+  EstadoMesa,
+  FIXTURE_MESERO_IDS,
+  fixtureMeserosCatalogo,
+  type MesaEnVivoDto,
+} from '@floor/shared';
 import { server } from '../../mocks/server';
 import { mockDb } from '../../mocks/db';
 import { createTestQueryClient } from '../../test/test-utils';
@@ -56,6 +61,7 @@ function renderModal(
     isOpen: true,
     onClose: vi.fn(),
     onSuccess: vi.fn(),
+    meserosCatalogo: fixtureMeserosCatalogo,
   };
 
   return {
@@ -407,5 +413,107 @@ describe('OcuparMesaModal Component', () => {
 
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(handleClose).toHaveBeenCalledTimes(3);
+  });
+
+  it('HALL-10: no precarga meseros ficticios si meserosCatalogo se omite', () => {
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <OcuparMesaModal mesa={mesaLibreMock} isOpen={true} onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const selectMesero = screen.getByLabelText(/mesero responsable/i);
+    expect(selectMesero).toBeDisabled();
+    expect(screen.queryByRole('option', { name: 'Carlos Gómez' })).not.toBeInTheDocument();
+    expect(screen.getByText('No hay meseros disponibles para asignar.')).toBeInTheDocument();
+  });
+
+  it('HALL-20: muestra la ventana dinámica de reserva próxima desde el DTO o error 409', async () => {
+    const first = renderModal({
+      mesa: { ...mesaConReservaMock, ventanaReservaProximaMinutos: 45 },
+    });
+
+    expect(
+      screen.getByText('Esta mesa tiene una reserva confirmada en los próximos 45 minutos.'),
+    ).toBeInTheDocument();
+    first.unmount();
+
+    // Verifica además actualización desde detalles de 409 RESERVA_PROXIMA_PRESENTE
+    server.use(
+      http.post('*/sala/mesas/:mesaId/ocupar', () =>
+        HttpResponse.json(
+          {
+            statusCode: 409,
+            code: 'RESERVA_PROXIMA_PRESENTE',
+            message: 'Existe una reserva próxima en los próximos 60 minutos.',
+            details: { ventanaMinutos: 60 },
+          },
+          { status: 409 },
+        ),
+      ),
+    );
+
+    renderModal({ mesa: mesaLibreMock });
+    fireEvent.change(screen.getByLabelText(/mesero responsable/i), {
+      target: { value: FIXTURE_MESERO_IDS.CARLOS },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /confirmar ocupación/i }));
+
+    expect(
+      await screen.findByText('Esta mesa tiene una reserva confirmada en los próximos 60 minutos.'),
+    ).toBeInTheDocument();
+  });
+
+  it('UX H-01 (EXP-02): doble clic síncrono en Confirmar Ocupación envía una sola petición POST /ocupar', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let requestCount = 0;
+
+    server.use(
+      http.post('*/sala/mesas/:mesaId/ocupar', async () => {
+        requestCount += 1;
+        await gate;
+        return HttpResponse.json({
+          mesaId: mesaLibreMock.mesaId,
+          estado: 'Ocupada',
+          sessionId: 'b1000000-0000-4000-8000-000000000099',
+        });
+      }),
+    );
+
+    const handleSuccess = vi.fn();
+    renderModal({ mesa: mesaLibreMock, onSuccess: handleSuccess });
+
+    fireEvent.change(screen.getByLabelText(/mesero responsable/i), {
+      target: { value: FIXTURE_MESERO_IDS.CARLOS },
+    });
+
+    const btnSubmit = screen.getByRole('button', { name: /confirmar ocupación/i });
+    // Dos clics consecutivos en el mismo tick (antes de que React re-renderice isPending)
+    fireEvent.click(btnSubmit);
+    fireEvent.click(btnSubmit);
+
+    await waitFor(() => {
+      expect(requestCount).toBe(1);
+    });
+    release();
+
+    await waitFor(() => {
+      expect(handleSuccess).toHaveBeenCalledTimes(1);
+    });
+    expect(requestCount).toBe(1);
+  });
+
+  it('UX H-02 (UX-01): botón Opciones avanzadas y selects cumplen altura mínima h-control (40px)', () => {
+    renderModal();
+
+    const btnAvanzadas = screen.getByRole('button', { name: /opciones avanzadas/i });
+    expect(btnAvanzadas.className).toContain('min-h-control');
+
+    fireEvent.click(btnAvanzadas);
+    expect(screen.getByLabelText(/reserva asociada/i).className).toContain('h-control');
+    expect(screen.getByLabelText(/turno en lista de espera/i).className).toContain('h-control');
   });
 });

@@ -75,4 +75,35 @@ describe('Calendar Component', () => {
     expect(handleChange).toHaveBeenCalledWith('2026-11-01');
     expect(screen.getByText('Noviembre 2026')).toBeInTheDocument();
   });
+
+  it('HALL-17d: deshabilita fechas fuera de [minDate, maxDate] e impide seleccionarlas', () => {
+    const handleChange = vi.fn();
+    render(
+      <Calendar
+        value="2026-10-15"
+        minDate="2026-10-10"
+        maxDate="2026-10-20"
+        onChange={handleChange}
+      />,
+    );
+
+    const grid = screen.getByRole('grid');
+    const celdas = within(grid).getAllByRole('gridcell');
+
+    const dia9 = celdas.find((c) => c.getAttribute('aria-label')?.startsWith('9 de Octubre'));
+    const dia21 = celdas.find((c) => c.getAttribute('aria-label')?.startsWith('21 de Octubre'));
+    const dia15 = celdas.find((c) => c.getAttribute('aria-label')?.startsWith('15 de Octubre'));
+
+    expect(dia9).toBeDisabled();
+    expect(dia9).toHaveAttribute('aria-disabled', 'true');
+    expect(dia21).toBeDisabled();
+    expect(dia15).toBeEnabled();
+
+    fireEvent.click(dia9!);
+    fireEvent.click(dia21!);
+    expect(handleChange).not.toHaveBeenCalled();
+
+    fireEvent.click(dia15!);
+    expect(handleChange).toHaveBeenCalledWith('2026-10-15');
+  });
 });

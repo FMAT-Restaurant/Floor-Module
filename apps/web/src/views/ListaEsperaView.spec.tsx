@@ -3,9 +3,17 @@ import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import type { Socket } from 'socket.io-client';
-import { EstadoEspera, EstadoMesa, FIXTURE_ESPERA_IDS, FIXTURE_MESA_IDS } from '@floor/shared';
+import {
+  EstadoEspera,
+  EstadoMesa,
+  FIXTURE_ESPERA_IDS,
+  FIXTURE_MESA_IDS,
+  FIXTURE_MESERO_IDS,
+} from '@floor/shared';
 import { App } from '../App';
+import { PermisoSala } from '../auth/permissions';
 import { SalaSocketProvider } from '../context';
+import { SalaAuthProvider } from '../context/SalaAuthProvider';
 import { mockDb } from '../mocks/db';
 import { server } from '../mocks/server';
 import { mockSalaSimulation } from '../mocks/simulation';
@@ -299,14 +307,75 @@ describe('FE-010 · Vista de Lista de Espera Presencial y Alertas de Mesa Compat
       expect(alerta).toHaveTextContent('2 personas');
       expect(alerta).toHaveTextContent('Mesa 1 (Principal)');
 
-      // Acción directa para asignar la mesa y sentar al cliente
+      // HALL-25 (Decisión D4): "Asignar mesa" abre OcuparMesaModal precargado y ejecuta POST /mesas/:id/ocupar
+      let ocuparPayload: Record<string, unknown> | null = null;
+      server.use(
+        http.post('*/sala/mesas/:mesaId/ocupar', async ({ params, request }) => {
+          ocuparPayload = (await request.json()) as Record<string, unknown>;
+          return HttpResponse.json(
+            mockDb.ocuparMesa(String(params.mesaId), ocuparPayload as never),
+          );
+        }),
+      );
+
       fireEvent.click(within(alerta).getByTestId('btn-asignar-mesa-alerta'));
 
       expect(onAsignarMock).toHaveBeenCalledWith(wsPayload);
-      expect(await screen.findByTestId('espera-notice-banner')).toHaveTextContent(
-        'Turno de "Gabriel Torres" marcado como Sentado.',
+      const modal = await screen.findByRole('dialog');
+      expect(modal).toHaveTextContent('Ocupar Mesa 1');
+      expect(within(modal).getByLabelText(/número de comensales/i)).toHaveValue(2);
+      expect(within(modal).getByLabelText(/turno en lista de espera/i)).toHaveValue(
+        FIXTURE_ESPERA_IDS.ESPERA_1_EN_ESPERA,
       );
+
+      fireEvent.change(within(modal).getByLabelText(/mesero responsable/i), {
+        target: { value: FIXTURE_MESERO_IDS.CARLOS },
+      });
+      fireEvent.click(within(modal).getByRole('button', { name: /confirmar ocupación/i }));
+
+      expect(await screen.findByTestId('espera-notice-banner')).toHaveTextContent(
+        'Mesa 1 ocupada y turno de "Gabriel Torres" marcado como Sentado.',
+      );
+      expect(ocuparPayload).toEqual({
+        comensales: 2,
+        meseroId: FIXTURE_MESERO_IDS.CARLOS,
+        esperaId: FIXTURE_ESPERA_IDS.ESPERA_1_EN_ESPERA,
+      });
+      expect(mockDb.getMesa(FIXTURE_MESA_IDS.MESA_1).estadoFisico).toBe(EstadoMesa.OCUPADA);
       expect(screen.queryByTestId('alerta-mesa-disponible-ws')).not.toBeInTheDocument();
+    });
+
+    it('HALL-25: oculta el botón "Asignar mesa" cuando el usuario carece de PermisoSala.TABLES_OCCUPY', async () => {
+      const client = createTestQueryClient();
+      clients.push(client);
+      render(
+        <QueryClientProvider client={client}>
+          <SalaAuthProvider
+            enforcePermissions={true}
+            user={{
+              id: '550e8400-e29b-41d4-a716-446655440099',
+              roles: ['HOST_LIMITADO'],
+              permissions: [
+                PermisoSala.WAITLIST_ENTRIES_VIEW,
+                PermisoSala.WAITLIST_ENTRIES_UPDATE_STATUS,
+                PermisoSala.TABLES_VIEW,
+              ],
+            }}
+          >
+            <SalaSocketProvider queryClient={client} autoConnect={false}>
+              <ListaEsperaView now={FIXED_NOW} />
+            </SalaSocketProvider>
+          </SalaAuthProvider>
+        </QueryClientProvider>,
+      );
+
+      await screen.findByText('Gabriel Torres');
+      act(() => {
+        mockSalaSimulation.simulateMesaEstadoTransition(FIXTURE_MESA_IDS.MESA_4, EstadoMesa.LIBRE);
+      });
+
+      const alerta = await screen.findByTestId('alerta-mesa-disponible-ws');
+      expect(within(alerta).queryByTestId('btn-asignar-mesa-alerta')).not.toBeInTheDocument();
     });
 
     it('reacciona al flujo F4 cuando una mesa en Limpieza pendiente pasa a Libre y notifica al primer cliente compatible en FIFO', async () => {
@@ -412,6 +481,17 @@ describe('FE-010 · Vista de Lista de Espera Presencial y Alertas de Mesa Compat
         await screen.findByRole('heading', { name: 'Lista de espera presencial' }),
       ).toBeInTheDocument();
       expect(screen.getByTestId('formulario-registro-espera')).toBeInTheDocument();
+    });
+
+    it('UX H-02: las pestañas de estado de lista de espera cumplen min-h-control (≥ 40px)', async () => {
+      renderListaEsperaView();
+      await screen.findByRole('table', { name: 'Cola de lista de espera' });
+      const tablist = screen.getByRole('tablist', { name: 'Filtrar lista de espera por estado' });
+      const tabs = within(tablist).getAllByRole('tab');
+      expect(tabs).toHaveLength(5);
+      for (const tab of tabs) {
+        expect(tab.className).toContain('min-h-control');
+      }
     });
   });
 });

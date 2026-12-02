@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, ArrowUpDown, MoreHorizontal, Plus, Search } from 'lucide-react';
 import { EstadoMesa, type MesaDto } from '@floor/shared';
@@ -51,9 +51,22 @@ function MesaAcciones({
   readonly canDelete: boolean;
   readonly onAction: (type: 'editar' | 'baja', mesa: MesaDto) => void;
 }) {
-  const summaryRef = useRef<HTMLElement>(null);
-  const detailsRef = useRef<HTMLDetailsElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [isOpen, setIsOpen] = useState(false);
   const [opensUp, setOpensUp] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+        setIsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, [isOpen]);
+
   const availableActions = (['editar', 'baja'] as const).filter((type) =>
     type === 'editar' ? canEdit : canDelete,
   );
@@ -61,55 +74,60 @@ function MesaAcciones({
     return <span className="text-xs text-muted">Sin acciones</span>;
   }
   return (
-    <details
-      ref={detailsRef}
+    <div
+      ref={containerRef}
       className="relative inline-block text-left shrink-0"
       onKeyDown={(event) => {
-        if (event.key === 'Escape') {
-          if (detailsRef.current) detailsRef.current.open = false;
-          summaryRef.current?.focus();
+        if (event.key === 'Escape' && isOpen) {
+          event.stopPropagation();
+          setIsOpen(false);
+          triggerRef.current?.focus();
         }
       }}
     >
-      <summary
-        ref={summaryRef}
-        role="button"
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-expanded={isOpen}
         aria-label={`Acciones de Mesa ${mesa.numeroMesa}`}
         onClick={() => {
-          const bounds = summaryRef.current?.getBoundingClientRect();
+          const bounds = triggerRef.current?.getBoundingClientRect();
           setOpensUp(
             Boolean(bounds && bounds.bottom + 100 > window.innerHeight && bounds.top >= 100),
           );
+          setIsOpen((prev) => !prev);
         }}
-        className="h-control w-10 list-none [&::-webkit-details-marker]:hidden cursor-pointer rounded-control inline-flex items-center justify-center hover:bg-canvas focus-visible:ring-2 focus-visible:ring-primary"
+        className="h-control w-10 cursor-pointer rounded-control inline-flex items-center justify-center hover:bg-canvas focus-visible:ring-2 focus-visible:ring-primary"
       >
         <MoreHorizontal className="w-5 h-5" aria-hidden="true" />
-      </summary>
-      <div
-        className={cn(
-          'absolute right-0 z-20 w-44 bg-surface border border-border rounded-control shadow-lg p-1',
-          opensUp ? 'bottom-full mb-1' : 'top-full mt-1',
-        )}
-      >
-        {availableActions.map((type) => (
-          <button
-            key={type}
-            type="button"
-            className={cn(
-              'h-control w-full px-3 text-sm text-left rounded-control hover:bg-canvas focus-visible:ring-2 focus-visible:ring-primary',
-              type === 'baja' && 'text-red-700',
-            )}
-            onClick={() => {
-              if (detailsRef.current) detailsRef.current.open = false;
-              summaryRef.current?.focus();
-              onAction(type, mesa);
-            }}
-          >
-            {type === 'editar' ? 'Editar mesa' : 'Dar de baja'}
-          </button>
-        ))}
-      </div>
-    </details>
+      </button>
+      {isOpen && (
+        <div
+          className={cn(
+            'absolute right-0 z-20 w-44 bg-surface border border-border rounded-control shadow-lg p-1',
+            opensUp ? 'bottom-full mb-1' : 'top-full mt-1',
+          )}
+        >
+          {availableActions.map((type) => (
+            <button
+              key={type}
+              type="button"
+              className={cn(
+                'h-control w-full px-3 text-sm text-left rounded-control hover:bg-canvas focus-visible:ring-2 focus-visible:ring-primary',
+                type === 'baja' && 'text-red-700',
+              )}
+              onClick={() => {
+                setIsOpen(false);
+                triggerRef.current?.focus();
+                onAction(type, mesa);
+              }}
+            >
+              {type === 'editar' ? 'Editar mesa' : 'Dar de baja'}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
